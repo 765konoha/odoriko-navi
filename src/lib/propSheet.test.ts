@@ -389,7 +389,53 @@ describe("buildHandoverSync(持ち帰る人が今の保有者と同じ)", () => 
     const result = buildHandoverSync(layout, harajuku, resolve, db);
     expect(result.payload).toEqual([]);
     expect(result.notices).toContain(
-      "持ち帰る人が今の保有者と同じ 1 件は、受け渡しを作りません。",
+      "持ち帰る人が今の持ち主と同じ 1 件は、受け渡しを作りません。",
     );
+  });
+});
+
+describe("エラーの見せ方(慣れていない人が読む前提)", () => {
+  // 同じ「たくみ」が2つの小道具に出てくるシート
+  const sheet: string[][] = [
+    ["", "", "お祭り・イベント", "2025年からの保管者", "現在の保管者"],
+    ["", "", "日付"],
+    ["提\n灯", "白①", "", "たくみ"],
+    ["", "白②", "", "たくみ"],
+    ["", "白③", "", "ちえこ"],
+    ["", "白④", "", ""],
+  ];
+  const resolve = createResolver({
+    aliases: [],
+    roster: [{ serial: "200", nickname: "ちえこ" }],
+    serials: new Set(["200"]),
+  });
+  const db: DbSnapshot = { items: [], transfers: [], names: new Map([["200", "ちえこ"]]) };
+
+  it("特定できない名前は人ごとに1行にまとめ、直し方は1回だけ出す", () => {
+    const analyzed = analyzeSheet(sheet, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    const result = buildHolderSync(analyzed.layout, columnIndex("D"), resolve, db);
+    expect(result.errors).toEqual([
+      "「たくみ」について、特定ができませんでした（提灯 白①（3行目）・提灯 白②（4行目））",
+    ]);
+    const text = formatReport("【確認】", result);
+    expect(text.match(/名前の直し方/g)).toHaveLength(1);
+    // 名前のエラーの行は「書かれていない行」に数えない
+    expect(result.notices).toEqual(["持ち主も状態も書かれていない 1 行は、登録していません。"]);
+  });
+
+  it("新しく登録するものは件数と数件の例だけ", () => {
+    const many: string[][] = [
+      ["", "", "お祭り・イベント", "2025年からの保管者", "現在の保管者"],
+      ["", "", "日付"],
+      ...Array.from({ length: 12 }, (_, i) => [i === 0 ? "鈴" : "", String(i + 1), "", "ちえこ"]),
+    ];
+    const analyzed = analyzeSheet(many, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    const result = buildHolderSync(analyzed.layout, columnIndex("D"), resolve, db);
+    const text = formatReport("【確認】", result);
+    expect(text).toContain("新しく登録 12 件");
+    expect(text).toContain("…ほか 7 件");
+    expect(text).not.toContain("変更 ");
   });
 });

@@ -2,8 +2,8 @@
  * 踊り子ナビ 小道具連携(小道具担当のスプレッドシートに貼るスクリプト)
  *
  * 「2026」シートの上部の操作欄から、踊り子ナビへ反映する。
- *   ■保有者・状態を更新  … 基準の列まで(D列)で、一番右に書かれた人を保有者にする
- *   ■受け渡し予定を反映  … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
+ *   ① 持ち主・状態を反映   … 基準の列(D列。ふだんは「最新」)まで で、一番右に書かれた人を持ち主にする
+ *   ② 当日の持ち帰りを反映 … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
  * PC は E列のボタン(図形)、スマホは「確認」「反映する」のチェックボックス。
  *
  * どのセルを誰と読むかは、踊り子ナビ側(Edge Function props-sheet-sync)が決める。
@@ -19,8 +19,11 @@ const ENDPOINT = 'https://<プロジェクトID>.supabase.co/functions/v1/props-
 const PUBLISHABLE_KEY = 'sb_publishable_...';
 
 const ALIAS_SHEET = '名前対応表';
-const LABEL_HOLDERS = '■保有者・状態を更新';
-const LABEL_HANDOVERS = '■受け渡し予定を反映';
+// 操作欄はC列の見出しの先頭で探す(以前の見出しでも動くようにしておく)
+const LABELS_HOLDERS = ['①', '■保有者・状態を更新'];
+const LABELS_HANDOVERS = ['②', '■受け渡し予定を反映'];
+// 基準の列の選択肢の先頭。今日までに終わったお祭り(とそのリレー列)までを読む
+const CHOICE_LATEST = '最新（終わったお祭りまで）';
 const LABEL_RESULT = '結果';
 const LABEL_HEADER = 'お祭り・イベント';
 const LABEL_DATE = '日付';
@@ -36,8 +39,8 @@ const SEARCH_ROWS = 12;
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('踊り子ナビ')
-    .addItem('保有者・状態を更新', 'runHoldersFromButton')
-    .addItem('受け渡し予定を反映', 'runHandoversFromButton')
+    .addItem('① 持ち主・状態を反映', 'runHoldersFromButton')
+    .addItem('② 当日の持ち帰りを反映', 'runHandoversFromButton')
     .addSeparator()
     .addItem('基準の列の選択肢を作り直す', 'refreshColumnChoices')
     .addItem('初期設定（最初に1回）', 'setup')
@@ -106,8 +109,8 @@ function runWithDialog_(action) {
     return;
   }
   const question = (preview.errors || []).length > 0
-    ? 'エラーの小道具を除いて反映しますか？'
-    : '反映しますか？';
+    ? 'エラーの小道具を除いて、アプリに反映しますか？'
+    : 'アプリに反映しますか？';
   const answer = ui.alert('踊り子ナビ', preview.message + '\n\n' + question, ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
   const result = callSync_(sheet, action, true);
@@ -154,7 +157,7 @@ function callSync_(sheet, action, apply) {
     }
     const rows = controlRows_(sheet);
     if (!rows) {
-      return { ok: false, message: 'このシートに操作欄（' + LABEL_HOLDERS + '）が見つかりません。操作欄のあるシートで実行してください。' };
+      return { ok: false, message: 'このシートには操作欄がありません。操作欄のあるシート（「2026」など）で実行してください。' };
     }
 
     const body = {
@@ -165,14 +168,18 @@ function callSync_(sheet, action, apply) {
       aliases: readAliases_(),
     };
     if (action === 'holders') {
-      const choice = String(sheet.getRange(rows.holders, COL_INPUT).getDisplayValue());
-      const m = choice.match(/^([A-Za-zＡ-Ｚａ-ｚ]+)列/);
-      if (!m) return { ok: false, message: '基準の列を選んでください（' + LABEL_HOLDERS + 'の右のセル）。' };
-      body.baseColumn = m[1];
+      const choice = String(sheet.getRange(rows.holders, COL_INPUT).getDisplayValue()).trim();
+      if (choice === '' || choice.indexOf('最新') === 0) {
+        body.baseColumn = latestBaseColumn_(sheet);
+      } else {
+        const m = choice.match(/^([A-Za-zＡ-Ｚａ-ｚ]+)列/);
+        if (!m) return { ok: false, message: '①の右のセルで、読む範囲（ふだんは「最新」）を選んでください。' };
+        body.baseColumn = m[1];
+      }
     } else {
       const value = sheet.getRange(rows.handovers, COL_INPUT).getValue();
       if (!(value instanceof Date)) {
-        return { ok: false, message: '対象日を入れてください（' + LABEL_HANDOVERS + 'の右のセル）。' };
+        return { ok: false, message: '②の右のセルに、お祭りの日（複数日なら最終日）を入れてください。' };
       }
       body.targetDate = Utilities.formatDate(value, 'Asia/Tokyo', 'yyyy-MM-dd');
       body.year = value.getFullYear();
@@ -217,8 +224,10 @@ function controlRows_(sheet) {
     const i = labels.findIndex((r) => String(r[0]).trim().indexOf(prefix) === 0);
     return i >= 0 ? i + 1 : null;
   };
-  const holders = find(LABEL_HOLDERS);
-  const handovers = find(LABEL_HANDOVERS);
+  const findAny = (prefixes) =>
+    prefixes.map(find).filter((r) => r != null)[0] || null;
+  const holders = findAny(LABELS_HOLDERS);
+  const handovers = findAny(LABELS_HANDOVERS);
   const result = find(LABEL_RESULT);
   return holders && handovers && result ? { holders: holders, handovers: handovers, result: result } : null;
 }
@@ -256,11 +265,16 @@ function writeResult_(sheet, result, how) {
   let text = message;
   if (how) {
     const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm');
+    const errors = (result.errors || []).length;
+    const changes = (result.changes || []).length;
     const summary = !result.ok
       ? message.split('\n')[0]
-      : 'エラー ' + (result.errors || []).length + ' 件 / 反映する内容 ' +
-        (result.changes || []).length + ' 件（セルを選ぶと全文）';
-    text = stamp + '（' + how + '）' + summary + '\n\n' + message;
+      : how.indexOf('反映') >= 0
+        ? '反映しました' + (errors > 0 ? '（エラー ' + errors + ' 件は未反映）' : '')
+        : errors === 0 && changes === 0
+          ? '反映が必要なものはありません'
+          : 'エラー ' + errors + ' 件 / 反映する内容 ' + changes + ' 件';
+    text = stamp + '（' + how + '）' + summary + '　※セルを選ぶと全文\n\n' + message;
   }
   sheet.getRange(rows.result, COL_INPUT).setValue(text.slice(0, 5000));
 }
@@ -311,10 +325,43 @@ function refreshColumnChoicesOf_(sheet) {
     choices.push(columnLetter_(c) + '列 ' + name + (date ? ' ' + date : ''));
   }
   const rule = SpreadsheetApp.newDataValidation()
-    .requireValueInList(choices.reverse(), true)
+    .requireValueInList([CHOICE_LATEST].concat(choices.reverse()), true)
     .setAllowInvalid(false)
     .build();
   sheet.getRange(rows.holders, COL_INPUT).setDataValidation(rule);
+}
+
+/**
+ * 「最新」のときの読む範囲: 今日までに終わった最後のお祭りの、リレー列の最後まで。
+ * 日付が無い列(「光が丘」など)は並び順で判断する。
+ */
+function latestBaseColumn_(sheet) {
+  const range = sheet.getDataRange();
+  const display = range.getDisplayValues();
+  const values = range.getValues();
+  const labelRow = (label) =>
+    display.findIndex((r) => String(r[COL_LABEL - 1]).replace(/\s+/g, '') === label);
+  const headerRow = labelRow(LABEL_HEADER);
+  const dateRow = labelRow(LABEL_DATE);
+  const header = headerRow >= 0 ? display[headerRow] : [];
+  let end = header.findIndex((h) => String(h).replace(/\s+/g, '') === '現在の保管者');
+  if (end < 0) end = header.length;
+  const today = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'yyyy-MM-dd');
+
+  const events = [];
+  for (let c = 3; c < end; c++) {
+    const h = String(header[c]).replace(/\s+/g, '');
+    if (h === '' || h.indexOf('リレー') === 0) continue;
+    const v = dateRow >= 0 ? values[dateRow][c] : '';
+    events.push({ col: c, date: v instanceof Date ? Utilities.formatDate(v, 'Asia/Tokyo', 'yyyy-MM-dd') : null });
+  }
+  let last = -1;
+  events.forEach((e, i) => {
+    if (e.date && e.date <= today) last = i;
+  });
+  if (last < 0) return columnLetter_(3);
+  const next = events[last + 1];
+  return columnLetter_((next ? next.col : end) - 1);
 }
 
 function columnLetter_(index) {
