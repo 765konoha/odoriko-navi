@@ -100,7 +100,7 @@ function runWithDialog_(action) {
   const ui = SpreadsheetApp.getUi();
   const sheet = targetSheet_();
   const preview = callSync_(sheet, action, false);
-  writeResult_(sheet, preview.message, 'PC・確認');
+  writeResult_(sheet, preview, 'PC・確認');
   if (!preview.ok || (preview.changes || []).length === 0) {
     ui.alert(preview.message);
     return;
@@ -111,7 +111,7 @@ function runWithDialog_(action) {
   const answer = ui.alert('踊り子ナビ', preview.message + '\n\n' + question, ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
   const result = callSync_(sheet, action, true);
-  writeResult_(sheet, result.message, 'PC・反映');
+  writeResult_(sheet, result, 'PC・反映');
   ui.alert(result.message);
 }
 
@@ -135,9 +135,9 @@ function onEditInstalled(e) {
   if (!lock.tryLock(30000)) return;
   try {
     const apply = col === COL_APPLY;
-    writeResult_(sheet, '実行中…', '');
+    writeResult_(sheet, { ok: true, message: '実行中…' }, '');
     const result = callSync_(sheet, action, apply);
-    writeResult_(sheet, result.message, apply ? 'スマホ・反映' : 'スマホ・確認');
+    writeResult_(sheet, result, apply ? 'スマホ・反映' : 'スマホ・確認');
   } finally {
     range.setValue(false);
     lock.releaseLock();
@@ -245,11 +245,23 @@ function readAliases_() {
     .filter((r) => String(r[0]).trim() && String(r[1]).trim());
 }
 
-function writeResult_(sheet, message, how) {
+/**
+ * 結果欄に書く。欄は1行分の高さなので、1行目に要約を置き、全文はその下に続ける
+ * (セルを選ぶと全文が読める)。
+ */
+function writeResult_(sheet, result, how) {
   const rows = controlRows_(sheet);
   if (!rows) return;
-  const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm');
-  const text = (how ? stamp + '（' + how + '）\n' : '') + String(message || '');
+  const message = String((result && result.message) || '');
+  let text = message;
+  if (how) {
+    const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm');
+    const summary = !result.ok
+      ? message.split('\n')[0]
+      : 'エラー ' + (result.errors || []).length + ' 件 / 反映する内容 ' +
+        (result.changes || []).length + ' 件（セルを選ぶと全文）';
+    text = stamp + '（' + how + '）' + summary + '\n\n' + message;
+  }
   sheet.getRange(rows.result, COL_INPUT).setValue(text.slice(0, 5000));
 }
 
