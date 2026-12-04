@@ -538,9 +538,54 @@ export interface DbSnapshot {
 
 export interface SyncReport {
   errors: string[];
+  /** エラーの直し方(エラーの下に1回だけ出す) */
+  hint?: string;
   notices: string[];
+  /** 新しく登録する小道具(初回はここが多いので、件数と数件の例だけ出す) */
+  added: string[];
+  /** 登録済みの小道具の変更 */
   changes: string[];
 }
+
+/**
+ * 特定できなかった名前。同じ人が何行にも出てくるので、名前ごとにまとめて
+ * 「「たくみ」について、特定ができませんでした（赤襷 5・太鼓 2）」と1行で出す。
+ */
+class NameErrors {
+  private byKey = new Map<
+    string,
+    { name: string; result: Extract<Resolution, { error: unknown }>; where: string[] }
+  >();
+
+  add(item: SheetItem, name: string, result: Extract<Resolution, { error: unknown }>) {
+    const key = `${normalizeName(name)}\u0000${result.error}`;
+    const entry = this.byKey.get(key) ?? { name, result, where: [] };
+    const where = itemLabel(item);
+    if (!entry.where.includes(where)) entry.where.push(where);
+    this.byKey.set(key, entry);
+  }
+
+  lines(): string[] {
+    return [...this.byKey.values()].map(({ name, result, where }) => {
+      const at = `（${where.join("・")}）`;
+      switch (result.error) {
+        case "ambiguous":
+          return `「${name}」に当てはまる人が複数います（シリアル ${result.candidates.join("・")}）${at}`;
+        case "badAlias":
+          return `「${name}」は、名前対応表のシリアル「${result.serial}」がアプリの名簿にありません${at}`;
+        default:
+          return `「${name}」について、特定ができませんでした${at}`;
+      }
+    });
+  }
+
+  get size(): number {
+    return this.byKey.size;
+  }
+}
+
+const NAME_HINT =
+  "名前の直し方: 表記をアプリの名簿（ニックネーム）に合わせるか、「名前対応表」シートの A列に名前、B列にシリアルを入れてください。";
 
 const CONDITION_LABEL: Record<string, string> = {
   normal: "正常",
@@ -560,12 +605,12 @@ function people(serials: string[], names: Map<string, string>): string {
     : serials.map((s) => names.get(s) ?? s).join("・");
 }
 
-/** 名前を全員シリアルにする。1人でも特定できなければ null(エラーは errors へ) */
+/** 名前を全員シリアルにする。1人でも特定できなければ null(エラーは nameErrors へ) */
 function resolveAll(
   item: SheetItem,
   names: string[],
   resolve: (name: string) => Resolution,
-  errors: string[],
+  nameErrors: NameErrors,
 ): string[] | null {
   const serials: string[] = [];
   let ok = true;
@@ -574,11 +619,18 @@ function resolveAll(
     if (!("error" in r)) {
       if (!serials.includes(r.serial)) serials.push(r.serial);
     } else {
-      errors.push(resolutionError(item, name, r));
+      nameErrors.add(item, name, r);
       ok = false;
     }
   }
   return ok ? serials.sort() : null;
+}
+
+/** 名前のエラーをまとめて errors に足し、直し方を添える */
+function finishNameErrors(report: SyncReport, nameErrors: NameErrors): void {
+  if (nameErrors.size === 0) return;
+  report.errors.push(...nameErrors.lines());
+  report.hint = NAME_HINT;
 }
 
 export interface HolderPayloadItem {
@@ -596,7 +648,8 @@ export function buildHolderSync(
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
 ): SyncReport & { payload: HolderPayloadItem[] } {
-  const report: SyncReport = { errors: [], notices: [], changes: [] };
+  const report: SyncReport = { errors: [], notices: [], added: [], changes: [] };
+  const nameErrors = new NameErrors();
   const payload: HolderPayloadItem[] = [];
   const duplicates = duplicateItemErrors(layout.items);
   report.errors.push(...duplicates);
@@ -626,6 +679,7 @@ export function buildHolderSync(
     };
     const label = `${item.category} ${item.identifier}`;
     const lines: string[] = [];
+    let hadError = false;
 
     // 保有者
     if (parsed.skip) {
@@ -637,7 +691,8 @@ export function buildHolderSync(
         `${itemLabel(item)}: 「${(item.cells[plan.sourceCol] ?? "").trim()}」から名前が読み取れないため、保有者は変えません。`,
       );
     } else if (parsed.names.length > 0) {
-      const serials = resolveAll(item, parsed.names, resolve, report.errors);
+      const serials = resolveAll(item, parsed.names, resolve, nameErrors);
+      if (!serials) hadError = true;
       if (serials && !(existing && sameSet(serials, existing.holders))) {
         entry.holders = serials;
         lines.push(
@@ -650,6 +705,7 @@ export function buildHolderSync(
 
     // 状態
     if (plan.condition === null) {
+      hadError = true;
       report.errors.push(
         `${itemLabel(item)}の状態「${plan.conditionText}」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。`,
       );
@@ -664,8 +720,8 @@ export function buildHolderSync(
     if (!existing) {
       if (entry.holders || entry.condition) {
         payload.push(entry);
-        report.changes.push(`新しく登録: ${lines.join(" / ") || label}`);
-      } else {
+        report.added.push(lines.join(" / ") || label);
+      } else if (!hadError) {
         emptyRows++;
       }
       continue;
@@ -675,10 +731,9 @@ export function buildHolderSync(
       report.changes.push(...lines);
     }
   }
+  finishNameErrors(report, nameErrors);
   if (emptyRows > 0) {
-    report.notices.push(
-      `保有者も状態も書かれていない ${emptyRows} 行は、アプリに登録しませんでした。`,
-    );
+    report.notices.push(`持ち主も状態も書かれていない ${emptyRows} 行は、登録していません。`);
   }
   return { ...report, payload };
 }
@@ -696,7 +751,8 @@ export function buildHandoverSync(
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
 ): SyncReport & { payload: HandoverPayloadItem[]; keep: string[]; date: string; label: string } {
-  const report: SyncReport = { errors: [], notices: [], changes: [] };
+  const report: SyncReport = { errors: [], notices: [], added: [], changes: [] };
+  const nameErrors = new NameErrors();
   const payload: HandoverPayloadItem[] = [];
   const keep: string[] = [];
   const date = group.dates[group.dates.length - 1];
@@ -720,9 +776,9 @@ export function buildHandoverSync(
       );
       continue;
     }
-    const receivers = resolveAll(item, plan.receivers, resolve, report.errors);
+    const receivers = resolveAll(item, plan.receivers, resolve, nameErrors);
     const givers = plan.givers
-      ? resolveAll(item, plan.givers, resolve, report.errors)
+      ? resolveAll(item, plan.givers, resolve, nameErrors)
       : [];
     if (!receivers || !givers) {
       keep.push(existing.id);
@@ -774,8 +830,9 @@ export function buildHandoverSync(
       `取り消し: ${it ? `${it.category} ${it.identifier}` : "小道具"}（スプレッドシートの予定から外れたため）`,
     );
   }
+  finishNameErrors(report, nameErrors);
   if (unchanged > 0) {
-    report.notices.push(`持ち帰る人が今の保有者と同じ ${unchanged} 件は、受け渡しを作りません。`);
+    report.notices.push(`持ち帰る人が今の持ち主と同じ ${unchanged} 件は、受け渡しを作りません。`);
   }
   return { ...report, payload, keep, date, label };
 }
@@ -783,25 +840,28 @@ export function buildHandoverSync(
 // ---------- 表示 ----------
 
 const MAX_LINES = 15;
+const MAX_ADDED = 5;
 
-function section(title: string, lines: string[]): string {
+function section(title: string, lines: string[], max = MAX_LINES): string {
   if (lines.length === 0) return "";
-  const shown = lines.slice(0, MAX_LINES).map((l) => `・${l}`);
-  if (lines.length > MAX_LINES) shown.push(`…ほか ${lines.length - MAX_LINES} 件`);
+  const shown = lines.slice(0, max).map((l) => `・${l}`);
+  if (lines.length > max) shown.push(`…ほか ${lines.length - max} 件`);
   return `${title}\n${shown.join("\n")}`;
 }
 
 /** ポップアップ・結果欄に出す文 */
 export function formatReport(title: string, report: SyncReport): string {
+  const errors = section(
+    `エラー ${report.errors.length} 件（この小道具は反映しません）`,
+    report.errors,
+  );
   return [
     title,
-    section(
-      `エラー ${report.errors.length} 件（この小道具は反映しません）`,
-      report.errors,
-    ),
-    section(`反映する内容 ${report.changes.length} 件`, report.changes),
+    errors && report.hint ? `${errors}\n→ ${report.hint}` : errors,
+    section(`新しく登録 ${report.added.length} 件`, report.added, MAX_ADDED),
+    section(`変更 ${report.changes.length} 件`, report.changes),
     section("お知らせ", report.notices),
-    report.changes.length === 0 && report.errors.length === 0
+    report.added.length + report.changes.length === 0 && report.errors.length === 0
       ? "反映が必要なものはありません。"
       : "",
   ]

@@ -297,7 +297,7 @@ export default function PropsPage() {
               {!canChange ? (
                 <p className="mt-2 text-xs text-slate-500">
                   {fromSheet
-                    ? "この予定の変更は、小道具担当がスプレッドシートで行います。"
+                    ? "渡す相手を変えるときは、小道具担当に連絡してください。"
                     : "受け取る人が複数の予定の変更は、小道具担当が行います。"}
                 </p>
               ) : changingId === transfer.id ? (

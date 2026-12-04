@@ -25,7 +25,7 @@ import {
 } from "../_shared/propSheet.ts";
 
 // 差し替えたことを確かめられるよう、結果に出す
-const FUNCTION_VERSION = "2026-11-21a";
+const FUNCTION_VERSION = "2026-12-04a";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -242,7 +242,7 @@ Deno.serve(async (req) => {
       const resolve = createResolver({ aliases, roster, serials });
       const result = buildHolderSync(layout, baseCol, resolve, db);
       const target = `${columnLetter(baseCol)}列まで`;
-      let title = `${head}保有者・状態の更新（基準: ${target}）`;
+      let title = `${head}持ち主・状態（${target}）`;
       if (apply && result.payload.length > 0) {
         const { data, error } = await admin.rpc("prop_sheet_apply_holders", {
           p_items: result.payload,
@@ -250,7 +250,7 @@ Deno.serve(async (req) => {
         });
         if (error) throw error;
         const r = data as { created: number; holders: number; conditions: number };
-        title += `\n新規登録 ${r.created} 件 / 保有者 ${r.holders} 件 / 状態 ${r.conditions} 件`;
+        title += `\n新しく登録 ${r.created} 件 / 持ち主の変更 ${r.holders} 件 / 状態の変更 ${r.conditions} 件`;
       }
       const message = formatReport(title, result);
       if (apply) {
@@ -267,7 +267,7 @@ Deno.serve(async (req) => {
         version: FUNCTION_VERSION,
         message,
         errors: result.errors,
-        changes: result.changes,
+        changes: [...result.added, ...result.changes],
         notices: result.notices,
         pending: result.payload.length,
       });
@@ -291,7 +291,7 @@ Deno.serve(async (req) => {
       const { db, serials, roster } = await loadSnapshot(admin, lastDate);
       const resolve = createResolver({ aliases, roster, serials });
       const result = buildHandoverSync(layout, group, resolve, db);
-      let title = `${head}受け渡し予定の反映（${result.label} → ${result.date} の予定として）`;
+      let title = `${head}当日の持ち帰り（${result.label}）`;
       if (apply) {
         const { data, error } = await admin.rpc("prop_sheet_apply_handovers", {
           p_date: result.date,
@@ -301,7 +301,7 @@ Deno.serve(async (req) => {
         });
         if (error) throw error;
         const r = data as { created: number; updated: number; cancelled: number };
-        title += `\n作成 ${r.created} 件 / 更新 ${r.updated} 件 / 取り消し ${r.cancelled} 件`;
+        title += `\n受け渡し予定 作成 ${r.created} 件 / 更新 ${r.updated} 件 / 取り消し ${r.cancelled} 件`;
       }
       const message = formatReport(title, result);
       if (apply) {
@@ -318,7 +318,7 @@ Deno.serve(async (req) => {
         version: FUNCTION_VERSION,
         message,
         errors: result.errors,
-        changes: result.changes,
+        changes: [...result.added, ...result.changes],
         notices: result.notices,
         pending: result.payload.length,
       });
