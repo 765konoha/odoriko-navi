@@ -43,7 +43,7 @@ function onOpen() {
     .addItem('初期設定（最初に1回）', 'setup')
     .addToUi();
   try {
-    refreshColumnChoices();
+    refreshAllColumnChoices_();
   } catch (e) {
     // 操作欄がまだ無いシートでは何もしない
   }
@@ -78,7 +78,7 @@ function setup() {
     .filter((t) => t.getHandlerFunction() === 'onEditInstalled')
     .forEach((t) => ScriptApp.deleteTrigger(t));
   ScriptApp.newTrigger('onEditInstalled').forSpreadsheet(ss).onEdit().create();
-  refreshColumnChoices();
+  refreshAllColumnChoices_();
   ui.alert(
     created
       ? '初期設定が終わりました。\n\n次の合言葉を、Supabase の Edge Functions → Secrets に PROPS_SYNC_TOKEN として登録してください（この画面を閉じると再表示できません）。\n\n' + token
@@ -98,8 +98,9 @@ function runHandoversFromButton() {
 
 function runWithDialog_(action) {
   const ui = SpreadsheetApp.getUi();
-  const preview = callSync_(action, false);
-  writeResult_(preview.message, 'PC・確認');
+  const sheet = targetSheet_();
+  const preview = callSync_(sheet, action, false);
+  writeResult_(sheet, preview.message, 'PC・確認');
   if (!preview.ok || (preview.changes || []).length === 0) {
     ui.alert(preview.message);
     return;
@@ -109,8 +110,8 @@ function runWithDialog_(action) {
     : '反映しますか？';
   const answer = ui.alert('踊り子ナビ', preview.message + '\n\n' + question, ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
-  const result = callSync_(action, true);
-  writeResult_(result.message, 'PC・反映');
+  const result = callSync_(sheet, action, true);
+  writeResult_(sheet, result.message, 'PC・反映');
   ui.alert(result.message);
 }
 
@@ -134,9 +135,9 @@ function onEditInstalled(e) {
   if (!lock.tryLock(30000)) return;
   try {
     const apply = col === COL_APPLY;
-    writeResult_('実行中…', '');
-    const result = callSync_(action, apply);
-    writeResult_(result.message, apply ? 'スマホ・反映' : 'スマホ・確認');
+    writeResult_(sheet, '実行中…', '');
+    const result = callSync_(sheet, action, apply);
+    writeResult_(sheet, result.message, apply ? 'スマホ・反映' : 'スマホ・確認');
   } finally {
     range.setValue(false);
     lock.releaseLock();
@@ -145,15 +146,16 @@ function onEditInstalled(e) {
 
 // ---------- 送信 ----------
 
-function callSync_(action, apply) {
+function callSync_(sheet, action, apply) {
   try {
     const token = PropertiesService.getScriptProperties().getProperty('SYNC_TOKEN');
     if (!token) {
       return { ok: false, message: '合言葉が未設定です。PC でメニュー「踊り子ナビ」→「初期設定」を行ってください。' };
     }
-    const sheet = mainSheet_();
     const rows = controlRows_(sheet);
-    if (!rows) return { ok: false, message: '操作欄（' + LABEL_HOLDERS + '）が見つかりません。' };
+    if (!rows) {
+      return { ok: false, message: 'このシートに操作欄（' + LABEL_HOLDERS + '）が見つかりません。操作欄のあるシートで実行してください。' };
+    }
 
     const body = {
       action: action,
@@ -197,18 +199,20 @@ function callSync_(action, apply) {
   }
 }
 
-/** 操作欄のあるシート(操作欄の見出しで探す) */
-function mainSheet_() {
-  const sheets = SpreadsheetApp.getActive().getSheets();
-  for (const s of sheets) {
-    if (controlRows_(s)) return s;
-  }
+/**
+ * 実行するシート。ボタン・メニューを使ったときに開いているシート。
+ * 年が変わって「2027」シートを足しても、開いているシートの操作欄で動く。
+ */
+function targetSheet_() {
   return SpreadsheetApp.getActiveSheet();
 }
 
 /** 操作欄の行番号 */
 function controlRows_(sheet) {
-  const labels = sheet.getRange(1, COL_LABEL, SEARCH_ROWS, 1).getDisplayValues();
+  if (sheet.getMaxColumns() < COL_APPLY || sheet.getMaxRows() < 3) return null;
+  const labels = sheet
+    .getRange(1, COL_LABEL, Math.min(SEARCH_ROWS, sheet.getMaxRows()), 1)
+    .getDisplayValues();
   const find = (prefix) => {
     const i = labels.findIndex((r) => String(r[0]).trim().indexOf(prefix) === 0);
     return i >= 0 ? i + 1 : null;
@@ -241,8 +245,7 @@ function readAliases_() {
     .filter((r) => String(r[0]).trim() && String(r[1]).trim());
 }
 
-function writeResult_(message, how) {
-  const sheet = mainSheet_();
+function writeResult_(sheet, message, how) {
   const rows = controlRows_(sheet);
   if (!rows) return;
   const stamp = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M/d HH:mm');
@@ -252,9 +255,24 @@ function writeResult_(message, how) {
 
 // ---------- 基準の列の選択肢 ----------
 
-/** 「AO列 原宿 リレー 8/29・30」のような選択肢を見出しから作る */
+/** 操作欄のあるすべてのシートで、基準の列の選択肢を作り直す */
+function refreshAllColumnChoices_() {
+  SpreadsheetApp.getActive().getSheets().forEach((s) => {
+    try {
+      refreshColumnChoicesOf_(s);
+    } catch (e) {
+      // 操作欄の無いシートなどは飛ばす
+    }
+  });
+}
+
+/** メニューから: 開いているシートの選択肢を作り直す */
 function refreshColumnChoices() {
-  const sheet = mainSheet_();
+  refreshColumnChoicesOf_(targetSheet_());
+}
+
+/** 「AO列 原宿 リレー 8/29・30」のような選択肢を見出しから作る */
+function refreshColumnChoicesOf_(sheet) {
   const rows = controlRows_(sheet);
   if (!rows) return;
   const grid = sheet.getDataRange().getDisplayValues();
