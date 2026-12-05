@@ -1,10 +1,11 @@
 /**
  * 踊り子ナビ 小道具連携(小道具担当のスプレッドシートに貼るスクリプト)
  *
- * 「2026」シートの上部の操作欄から、踊り子ナビへ反映する。
+ * 「2026」シートの上部の操作欄から、踊り子ナビへ申請する。
+ * 申請は踊り子ナビの管理画面(小道具管理)で、小道具ごとに選んで承認したときに反映される。
  *   ① 持ち主・状態を反映   … 読む範囲(D列。ふだんは「最新」)までで、一番右に書かれた人を持ち主にする
  *   ② 当日の持ち帰りを反映 … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
- * PC はメニュー「踊り子ナビ」、スマホは「確認だけ」「反映する」のチェックボックス。
+ * PC はメニュー「踊り子ナビ」、スマホは「確認だけ」「申請する」のチェックボックス。
  *
  * どのセルを誰と読むかは、踊り子ナビ側(Edge Function props-sheet-sync)が決める。
  * このスクリプトはシートを丸ごと送り、返ってきた結果を表示するだけ。
@@ -27,7 +28,7 @@ const CHOICE_LATEST = '最新（終わったお祭りまで）';
 const LABEL_RESULT = '結果';
 const LABEL_HEADER = 'お祭り・イベント';
 const LABEL_DATE = '日付';
-// 操作欄の列(1 始まり): C=見出し D=入力 G=「確認」 I=「反映する」
+// 操作欄の列(1 始まり): C=見出し D=入力 G=「確認だけ」 I=「申請する」
 const COL_LABEL = 3;
 const COL_INPUT = 4;
 const COL_CONFIRM = 7;
@@ -110,17 +111,17 @@ function runWithDialog_(action) {
     return;
   }
   const question = (preview.errors || []).length > 0
-    ? 'エラーの小道具を除いて、アプリに反映しますか？'
-    : 'アプリに反映しますか？';
+    ? 'エラーの小道具を除いて、アプリに申請しますか？\n（アプリの「小道具管理」で承認されると反映されます）'
+    : 'アプリに申請しますか？\n（アプリの「小道具管理」で承認されると反映されます）';
   const answer = ui.alert('踊り子ナビ', preview.message + '\n\n' + question, ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
   const result = callSync_(sheet, action, true);
-  writeResult_(sheet, result, '反映');
+  writeResult_(sheet, result, '申請');
   ui.alert(afterApplyMessage_(result));
 }
 
 /**
- * 反映した後のポップアップ。中身は確認のときに見たので、件数だけにする
+ * 申請した後のポップアップ。中身は確認のときに見たので、件数だけにする
  * (全文は結果欄に残る)。
  */
 function afterApplyMessage_(result) {
@@ -128,7 +129,7 @@ function afterApplyMessage_(result) {
   const head = String(result.message || '').split('\n\n')[0];
   const errors = (result.errors || []).length;
   return head + (errors > 0
-    ? '\n\nエラーの ' + errors + ' 件は反映していません。シートを直したら、もう一度実行してください。'
+    ? '\n\nエラーの ' + errors + ' 件は申請に入っていません。シートを直したら、もう一度実行してください。'
     : '');
 }
 
@@ -154,7 +155,7 @@ function onEditInstalled(e) {
     const apply = col === COL_APPLY;
     writeResult_(sheet, { ok: true, message: '実行中…' }, '');
     const result = callSync_(sheet, action, apply);
-    writeResult_(sheet, result, apply ? '反映' : '確認');
+    writeResult_(sheet, result, apply ? '申請' : '確認');
   } finally {
     range.setValue(false);
     lock.releaseLock();
@@ -283,13 +284,14 @@ function writeResult_(sheet, result, how) {
     const changes = (result.changes || []).length;
     const summary = !result.ok
       ? message.split('\n')[0]
-      : how === '反映'
-        ? '反映しました' + (errors > 0 ? '（エラーの ' + errors + ' 件は反映していません）' : '')
+      : how === '申請'
+        ? (changes > 0 ? '申請しました（アプリでの承認待ち）' : '申請するものはありません')
+          + (errors > 0 ? '　エラーの ' + errors + ' 件は申請に入っていません' : '')
         : errors === 0 && changes === 0
           ? '確認：反映が必要なものはありません'
           : '確認：' + [
               errors > 0 ? 'エラー ' + errors + ' 件' : '',
-              changes > 0 ? '反映できるもの ' + changes + ' 件' : '',
+              changes > 0 ? '申請できるもの ' + changes + ' 件' : '',
             ].filter(String).join('・');
     text = stamp + ' ' + summary + '　→ セルを選ぶと全文\n\n' + message;
   }

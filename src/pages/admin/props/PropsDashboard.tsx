@@ -54,7 +54,14 @@ function SheetSyncStatus() {
   );
 }
 
-export default function PropsDashboard({ data }: { data: PropsAdminData }) {
+export default function PropsDashboard({
+  data,
+  onOpenRequests,
+}: {
+  data: PropsAdminData;
+  onOpenRequests: () => void;
+}) {
+  const waiting = data.sheetRequests.filter((r) => r.status === "pending").length;
   const active = data.items.filter((i) => !i.isArchived);
   const pending = data.transfers.filter((t) => t.status === "pending");
   const noHolder = active.filter((i) => !i.currentHolderSerial);
@@ -94,6 +101,18 @@ export default function PropsDashboard({ data }: { data: PropsAdminData }) {
 
   return (
     <div className="space-y-4">
+      {waiting > 0 && (
+        <button
+          type="button"
+          onClick={onOpenRequests}
+          className="flex w-full items-center gap-2 rounded-2xl bg-amber-50 p-4 text-left shadow-sm"
+        >
+          <span className="text-sm font-bold text-amber-900">
+            スプレッドシートからの申請が {waiting} 件、承認待ちです
+          </span>
+          <span className="ml-auto shrink-0 text-sm font-bold text-blue-700">確認する ›</span>
+        </button>
+      )}
       <div className="grid grid-cols-2 gap-3">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-2xl bg-white p-4 shadow-sm">

@@ -635,6 +635,15 @@ function finishNameErrors(report: SyncReport, nameErrors: NameErrors): void {
   report.hint = NAME_HINT;
 }
 
+/**
+ * 申請の1行(管理画面で小道具ごとに選んで承認する)。
+ * payload はそのまま反映の関数(prop_sheet_apply_*)に渡す。
+ */
+export type RequestItem =
+  | { kind: "new" | "change"; line: string; payload: HolderPayloadItem }
+  | { kind: "handover"; line: string; payload: HandoverPayloadItem }
+  | { kind: "cancel"; line: string; item_id: string };
+
 export interface HolderPayloadItem {
   item_id?: string;
   category: string;
@@ -649,7 +658,7 @@ export function buildHolderSync(
   baseCol: number,
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
-): SyncReport & { payload: HolderPayloadItem[] } {
+): SyncReport & { payload: HolderPayloadItem[]; requestItems: RequestItem[] } {
   const report: SyncReport = {
     errors: [],
     notices: [],
@@ -659,6 +668,7 @@ export function buildHolderSync(
   };
   const nameErrors = new NameErrors();
   const payload: HolderPayloadItem[] = [];
+  const requestItems: RequestItem[] = [];
   const duplicates = duplicateItemErrors(layout.items);
   report.errors.push(...duplicates);
   const duplicateKeys = new Set(
@@ -702,8 +712,8 @@ export function buildHolderSync(
         entry.holders = serials;
         lines.push(
           existing
-            ? `${label}: ${people(existing.holders, db.names)} → ${people(serials, db.names)}`
-            : `${label}: ${people(serials, db.names)}`,
+            ? `${people(existing.holders, db.names)} → ${people(serials, db.names)}`
+            : people(serials, db.names),
         );
       }
     }
@@ -717,25 +727,29 @@ export function buildHolderSync(
       const hasInfo = plan.conditionText !== "";
       if (existing ? existing.condition !== plan.condition : hasInfo) {
         entry.condition = plan.condition;
-        lines.push(`${label}: 状態を「${CONDITION_LABEL[plan.condition]}」に`);
+        lines.push(`状態を「${CONDITION_LABEL[plan.condition]}」に`);
       }
     }
 
+    // 1点につき1行(「白襷 8: はるま → ちえこ、状態を「故障」に」)
+    const line = lines.length > 0 ? `${label}: ${lines.join("、")}` : label;
     if (!existing) {
       if (entry.holders || entry.condition) {
         payload.push(entry);
-        report.added.push(lines.join(" / ") || label);
+        report.added.push(line);
+        requestItems.push({ kind: "new", line, payload: entry });
       }
       // 持ち主も状態も無い行(#N/A など)は登録しない。毎回同じなので知らせない
       continue;
     }
     if (entry.holders || entry.condition) {
       payload.push(entry);
-      report.changes.push(...lines);
+      report.changes.push(line);
+      requestItems.push({ kind: "change", line, payload: entry });
     }
   }
   finishNameErrors(report, nameErrors);
-  return { ...report, payload };
+  return { ...report, payload, requestItems };
 }
 
 export interface HandoverPayloadItem {
@@ -750,7 +764,16 @@ export function buildHandoverSync(
   group: EventGroup,
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
-): SyncReport & { payload: HandoverPayloadItem[]; keep: string[]; date: string; label: string } {
+): SyncReport & {
+  payload: HandoverPayloadItem[];
+  keep: string[];
+  date: string;
+  label: string;
+  /** 選んで承認する行(受け渡しの作成・変更と取り消し) */
+  requestItems: RequestItem[];
+  /** 表示は変わらないが一緒に送るもの(渡す人だけ直す予定など)。承認したら必ず反映 */
+  silent: HandoverPayloadItem[];
+} {
   const report: SyncReport = {
     errors: [],
     notices: [],
@@ -761,6 +784,8 @@ export function buildHandoverSync(
   const nameErrors = new NameErrors();
   const payload: HandoverPayloadItem[] = [];
   const keep: string[] = [];
+  const requestItems: RequestItem[] = [];
+  const silent: HandoverPayloadItem[] = [];
   const date = group.dates[group.dates.length - 1];
   const label = `${group.name} ${shortDate(group.dateText)}`.trim();
   const dbByKey = new Map(db.items.map((i) => [itemKey(i.category, i.identifier), i]));
@@ -811,16 +836,19 @@ export function buildHandoverSync(
     // 持ち帰る人が今の持ち主と同じなら、受け渡しは要らない(知らせない)
     if (!pendingSameDay && sameSet(receivers, existing.holders)) continue;
     seen.add(existing.id);
-    payload.push({
+    const entry: HandoverPayloadItem = {
       item_id: existing.id,
       receivers,
       ...(givers.length > 0 ? { givers } : {}),
-    });
+    };
+    payload.push(entry);
     const from = givers.length > 0 ? givers : existing.holders;
     if (!(pendingSameDay && sameSet(pendingSameDay.receivers, receivers))) {
-      report.changes.push(
-        `${item.category} ${item.identifier}: ${people(from, db.names)} → ${people(receivers, db.names)}`,
-      );
+      const line = `${item.category} ${item.identifier}: ${people(from, db.names)} → ${people(receivers, db.names)}`;
+      report.changes.push(line);
+      requestItems.push({ kind: "handover", line, payload: entry });
+    } else {
+      silent.push(entry);
     }
   }
 
@@ -829,12 +857,12 @@ export function buildHandoverSync(
     if (t.sheetDate !== date || t.status !== "pending") continue;
     if (seen.has(t.itemId) || keep.includes(t.itemId)) continue;
     const it = dbById.get(t.itemId);
-    report.changes.push(
-      `取り消し: ${it ? `${it.category} ${it.identifier}` : "小道具"}（スプレッドシートの予定から外れたため）`,
-    );
+    const line = `取り消し: ${it ? `${it.category} ${it.identifier}` : "小道具"}（スプレッドシートの予定から外れたため）`;
+    report.changes.push(line);
+    requestItems.push({ kind: "cancel", line, item_id: t.itemId });
   }
   finishNameErrors(report, nameErrors);
-  return { ...report, payload, keep, date, label };
+  return { ...report, payload, keep, date, label, requestItems, silent };
 }
 
 // ---------- 表示 ----------

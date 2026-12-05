@@ -2,6 +2,7 @@ import { supabase } from "./supabase";
 import type { PropCondition, PropEvent, PropTransfer } from "../types/props";
 import { requireOnline, toPropTransfer, withReceivers } from "./props";
 import { mockPendingTransfers } from "../data/mock/props";
+import type { RequestItem } from "./propSheet";
 
 // 小道具管理(小道具担当用)。既存の管理者ログイン(authenticated)で操作する。
 // 保有者の手動変更だけは競合・pending整合性のため RPC を使う。
@@ -248,4 +249,91 @@ export async function listSheetSyncRuns(limit = 3): Promise<SheetSyncRun[]> {
     summary: r.summary,
     createdAt: r.created_at,
   }));
+}
+
+// ---------- スプレッドシートからの申請 ----------
+
+export interface SheetRequest {
+  id: string;
+  action: "holders" | "handovers";
+  target: string | null;
+  status: "pending" | "approved" | "rejected" | "superseded";
+  items: RequestItem[];
+  /** 申請に入らなかったもの(シートで直す) */
+  errors: string[];
+  notices: string[];
+  createdAt: string;
+  decidedAt: string | null;
+  /** 承認したときに選んだ件数 / 申請の件数 */
+  selected: number | null;
+  total: number | null;
+}
+
+/**
+ * 承認待ちの申請と、最近処理した申請(新しい順)。
+ * 表がまだ無い(migration 0031 の前)・mock モードでは空
+ */
+export async function listSheetRequests(recent = 5): Promise<SheetRequest[]> {
+  if (!supabase) return [];
+  const columns =
+    "id, action, target, status, items, errors, notices, created_at, decided_at, result";
+  const [pending, decided] = await Promise.all([
+    supabase
+      .from("prop_sheet_requests")
+      .select(columns)
+      .eq("status", "pending")
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("prop_sheet_requests")
+      .select("id, action, target, status, created_at, decided_at, result")
+      .neq("status", "pending")
+      .order("created_at", { ascending: false })
+      .limit(recent),
+  ]);
+  if (pending.error || decided.error) return [];
+  type Row = {
+    id: string;
+    action: SheetRequest["action"];
+    target: string | null;
+    status: SheetRequest["status"];
+    items?: RequestItem[] | null;
+    errors?: string[] | null;
+    notices?: string[] | null;
+    created_at: string;
+    decided_at: string | null;
+    result: { selected?: number; total?: number } | null;
+  };
+  return [...((pending.data ?? []) as Row[]), ...((decided.data ?? []) as Row[])].map(
+    (r) => ({
+      id: r.id,
+      action: r.action,
+      target: r.target,
+      status: r.status,
+      items: Array.isArray(r.items) ? r.items : [],
+      errors: Array.isArray(r.errors) ? r.errors : [],
+      notices: Array.isArray(r.notices) ? r.notices : [],
+      createdAt: r.created_at,
+      decidedAt: r.decided_at,
+      selected: r.result?.selected ?? null,
+      total: r.result?.total ?? null,
+    }),
+  );
+}
+
+/**
+ * 申請を承認(選んだ行だけ反映)・却下する。
+ * selected は items の番号(0 始まり)。
+ */
+export async function decideSheetRequest(
+  id: string,
+  approve: boolean,
+  selected: number[] = [],
+): Promise<void> {
+  requireOnline();
+  const { error } = await client().rpc("prop_sheet_decide_request", {
+    p_id: id,
+    p_approve: approve,
+    p_selected: selected,
+  });
+  if (error) throw new Error(error.message);
 }

@@ -337,7 +337,8 @@ describe("buildHolderSync / buildHandoverSync", () => {
       "提灯「予備」が2行あります（13・14行目）。番号を区別してください。",
       "太鼓 1（15行目）の状態「こわれた」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。",
     ]);
-    expect(result.changes).toContain("提灯 白②: ちえこ → たくみ");
+    // 1点につき1行にまとめる
+    expect(result.changes).toContain("提灯 白②: ちえこ → たくみ、状態を「故障」に");
     expect(formatReport("【確認】", result)).toContain("エラー 2 件");
   });
 
@@ -365,6 +366,12 @@ describe("buildHolderSync / buildHandoverSync", () => {
     ]);
     // 太鼓1 のこの日の予定はスプシから外れたので取り消し
     expect(result.changes).toContain("取り消し: 太鼓 1（スプレッドシートの予定から外れたため）");
+    // 申請: 選べる行は表示と同じ。取り消しは小道具の id で持つ
+    expect(result.requestItems.map((r) => r.kind).sort()).toEqual(["cancel", "handover"]);
+    const cancel = result.requestItems.find((r) => r.kind === "cancel");
+    expect(cancel).toMatchObject({ line: "取り消し: 太鼓 1（スプレッドシートの予定から外れたため）" });
+    const handover = result.requestItems.find((r) => r.kind === "handover");
+    expect(handover && "payload" in handover ? handover.payload : null).toEqual(result.payload[0]);
   });
 });
 
@@ -435,6 +442,13 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     const result = buildHolderSync(analyzed.layout, columnIndex("D"), resolve, db);
     const text = formatReport("【確認】", result);
     expect(text).toContain("新しく登録 12 件");
+    // 申請では1点ずつ選べる(すべて「新しく登録」)
+    expect(result.requestItems).toHaveLength(12);
+    expect(result.requestItems.every((r) => r.kind === "new")).toBe(true);
+    expect(result.requestItems[0]).toMatchObject({
+      line: "鈴 1: ちえこ",
+      payload: { category: "鈴", identifier: "1", holders: ["200"] },
+    });
     expect(text).toContain("…ほか 7 件");
     expect(text).not.toContain("変わるもの");
   });
