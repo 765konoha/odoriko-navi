@@ -4,7 +4,7 @@
  * 「2026」シートの上部の操作欄から、踊り子ナビへ反映する。
  *   ① 持ち主・状態を反映   … 基準の列(D列。ふだんは「最新」)まで で、一番右に書かれた人を持ち主にする
  *   ② 当日の持ち帰りを反映 … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
- * PC は E列のボタン(図形)、スマホは「確認」「反映する」のチェックボックス。
+ * PC はメニュー「踊り子ナビ」、スマホは「確認だけ」「反映する」のチェックボックス。
  *
  * どのセルを誰と読むかは、踊り子ナビ側(Edge Function props-sheet-sync)が決める。
  * このスクリプトはシートを丸ごと送り、返ってきた結果を表示するだけ。
@@ -42,7 +42,7 @@ function onOpen() {
     .addItem('① 持ち主・状態を反映', 'runHoldersFromButton')
     .addItem('② 当日の持ち帰りを反映', 'runHandoversFromButton')
     .addSeparator()
-    .addItem('基準の列の選択肢を作り直す', 'refreshColumnChoices')
+    .addItem('読む範囲の選択肢を作り直す', 'refreshColumnChoices')
     .addItem('初期設定（最初に1回）', 'setup')
     .addToUi();
   try {
@@ -89,7 +89,7 @@ function setup() {
   );
 }
 
-// ---------- PC(ボタン) ----------
+// ---------- PC(メニュー。関数名は以前の図形ボタンの割り当てと同じまま) ----------
 
 function runHoldersFromButton() {
   runWithDialog_('holders');
@@ -207,7 +207,7 @@ function callSync_(sheet, action, apply) {
 }
 
 /**
- * 実行するシート。ボタン・メニューを使ったときに開いているシート。
+ * 実行するシート。メニューを使ったときに開いているシート。
  * 年が変わって「2027」シートを足しても、開いているシートの操作欄で動く。
  */
 function targetSheet_() {
