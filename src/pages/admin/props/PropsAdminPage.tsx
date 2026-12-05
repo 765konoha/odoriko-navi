@@ -6,7 +6,11 @@ import {
   listPropItems,
   loadDisplayNames,
 } from "../../../lib/props";
-import { listAllTransfers } from "../../../lib/propsAdminApi";
+import {
+  listAllTransfers,
+  listSheetRequests,
+  type SheetRequest,
+} from "../../../lib/propsAdminApi";
 import { repository } from "../../../repositories";
 import { compareSerial } from "../../../lib/audience";
 import { AdminLoadError } from "../../../components/admin/AdminErrorNotice";
@@ -16,6 +20,7 @@ import PropItemsTab from "./PropItemsTab";
 import PropEventsTab from "./PropEventsTab";
 import PropTransfersTab from "./PropTransfersTab";
 import PropHistoryTab from "./PropHistoryTab";
+import PropSheetRequestsTab from "./PropSheetRequestsTab";
 
 export interface PropsAdminData {
   items: PropItem[];
@@ -23,11 +28,14 @@ export interface PropsAdminData {
   events: PropEvent[];
   names: Map<string, string>;
   serials: string[];
+  /** スプレッドシートからの申請(承認待ちと最近のもの) */
+  sheetRequests: SheetRequest[];
   reload: () => Promise<void>;
 }
 
 const TABS = [
   { key: "dashboard", label: "概要" },
+  { key: "requests", label: "申請" },
   { key: "items", label: "小道具" },
   { key: "events", label: "イベント" },
   { key: "transfers", label: "受け渡し" },
@@ -44,12 +52,13 @@ export default function PropsAdminPage() {
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
-    const [items, transfers, events, names, serials] = await Promise.all([
+    const [items, transfers, events, names, serials, sheetRequests] = await Promise.all([
       listPropItems(true),
       listAllTransfers(),
       listPropEvents(),
       loadDisplayNames(),
       repository.listParticipantSerials(),
+      listSheetRequests(),
     ]);
     setData({
       items,
@@ -57,6 +66,7 @@ export default function PropsAdminPage() {
       events,
       names,
       serials: [...serials].sort(compareSerial),
+      sheetRequests,
       reload,
     });
   }, []);
@@ -86,6 +96,8 @@ export default function PropsAdminPage() {
     );
   }
 
+  const pendingRequests = data.sheetRequests.filter((r) => r.status === "pending").length;
+
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-2">
@@ -109,12 +121,20 @@ export default function PropsAdminPage() {
               }`}
             >
               {t.label}
+              {t.key === "requests" && pendingRequests > 0 && (
+                <span className="ml-1 rounded-full bg-red-600 px-1.5 text-xs text-white">
+                  {pendingRequests}
+                </span>
+              )}
             </button>
           ))}
         </div>
       </div>
 
-      {tab === "dashboard" && <PropsDashboard data={data} />}
+      {tab === "dashboard" && (
+        <PropsDashboard data={data} onOpenRequests={() => setTab("requests")} />
+      )}
+      {tab === "requests" && <PropSheetRequestsTab data={data} />}
       {tab === "items" && <PropItemsTab data={data} />}
       {tab === "events" && <PropEventsTab data={data} />}
       {tab === "transfers" && <PropTransfersTab data={data} />}

@@ -1,9 +1,9 @@
 // Supabase Edge Function: props-sheet-sync
 //
-// 小道具担当のスプレッドシート(Apps Script)から呼ばれ、次の2つを反映する。
+// 小道具担当のスプレッドシート(Apps Script)から呼ばれ、次の2つを確認・申請する。
 //   * action "holders"   … 持ち主・状態の反映(読む範囲の列まで)
 //   * action "handovers" … お祭り当日の持ち帰り(対象日の受け渡し予定)
-// apply が false なら確認だけ(DB は変えない)。
+// apply が false なら確認だけ。true なら申請を作る(反映は管理画面で承認したとき)。
 //
 // 呼び出しは Apps Script だけ。ヘッダーの x-sync-token を、Secrets の
 // PROPS_SYNC_TOKEN と照らし合わせる(ログインの仕組みは使わない)。
@@ -24,10 +24,11 @@ import {
   shortDate,
   type DbSnapshot,
   type DbTransfer,
+  type RequestItem,
 } from "../_shared/propSheet.ts";
 
 // 差し替えたことを確かめられるよう、結果に出す
-const FUNCTION_VERSION = "2026-12-05a";
+const FUNCTION_VERSION = "2026-12-05b";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,12 +49,6 @@ function sameToken(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
-}
-
-/** 「新しく登録 3 件・持ち主の変更 2 件」。0 件のものは出さない */
-function countLine(parts: [string, number][], none: string): string {
-  const shown = parts.filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n} 件`);
-  return shown.length > 0 ? shown.join("・") : none;
 }
 
 /** 受け取ったシートを、決まった大きさの文字列の表にそろえる */
@@ -237,7 +232,37 @@ Deno.serve(async (req) => {
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
     );
-    const head = apply ? "【反映しました】" : "【確認】";
+    const head = apply ? "【申請しました】" : "【確認】";
+
+    /**
+     * 申請を作る(反映は管理画面で承認したとき)。選べる行が無ければ作らない。
+     * 戻り値は見出しに足す1行。
+     */
+    const submit = async (
+      action: "holders" | "handovers",
+      target: string,
+      items: RequestItem[],
+      meta: Record<string, unknown>,
+      result: { errors: string[]; notices: string[] },
+      summary: string,
+    ): Promise<string> => {
+      if (items.length === 0) return "\n申請するものはありません。";
+      const { data, error } = await admin.rpc("prop_sheet_submit_request", {
+        p_action: action,
+        p_target: target,
+        p_items: items,
+        p_meta: meta,
+        p_errors: result.errors,
+        p_notices: result.notices,
+        p_summary: summary.slice(0, 4000),
+      });
+      if (error) throw error;
+      const r = data as { superseded: number };
+      return (
+        `\n${items.length} 件を申請しました。アプリの「小道具管理」で承認されると反映されます。` +
+        (r.superseded > 0 ? "\n（前の承認待ちの申請は、この申請に置き換えました）" : "")
+      );
+    };
 
     if (body.action === "holders") {
       const baseCol = columnIndex(body.baseColumn ?? "");
@@ -252,40 +277,24 @@ Deno.serve(async (req) => {
       const target = rangeLabel(layout, baseCol);
       const targetWithColumn = `${target}（${columnLetter(baseCol)}列）`;
       let title = `${head}持ち主・状態（${target}）`;
-      if (apply && result.payload.length > 0) {
-        const { data, error } = await admin.rpc("prop_sheet_apply_holders", {
-          p_items: result.payload,
-          p_note: `スプレッドシートから反映（${targetWithColumn}）`,
-        });
-        if (error) throw error;
-        const r = data as { created: number; holders: number; conditions: number };
-        title += `\n${countLine(
-          [
-            ["新しく登録", r.created],
-            ["持ち主の変更", r.holders],
-            ["状態の変更", r.conditions],
-          ],
-          "変わったものはありません",
-        )}`;
-      }
-      const message = formatReport(title, result);
       if (apply) {
-        await admin.from("prop_sheet_sync_runs").insert({
-          action: "holders",
-          target: targetWithColumn,
-          applied_count: result.payload.length,
-          error_count: result.errors.length,
-          summary: message.slice(0, 4000),
-        });
+        title += await submit(
+          "holders",
+          target,
+          result.requestItems,
+          { column: columnLetter(baseCol) },
+          result,
+          formatReport(`持ち主・状態（${targetWithColumn}）`, result),
+        );
       }
       return json({
         ok: true,
         version: FUNCTION_VERSION,
-        message,
+        message: formatReport(title, result),
         errors: result.errors,
         changes: [...result.added, ...result.changes],
         notices: result.notices,
-        pending: result.payload.length,
+        pending: result.requestItems.length,
       });
     }
 
@@ -309,41 +318,23 @@ Deno.serve(async (req) => {
       const result = buildHandoverSync(layout, group, resolve, db);
       let title = `${head}当日の持ち帰り（${result.label}）`;
       if (apply) {
-        const { data, error } = await admin.rpc("prop_sheet_apply_handovers", {
-          p_date: result.date,
-          p_label: result.label,
-          p_items: result.payload,
-          p_keep: result.keep,
-        });
-        if (error) throw error;
-        const r = data as { created: number; updated: number; cancelled: number };
-        title += `\n受け渡し予定: ${countLine(
-          [
-            ["作成", r.created],
-            ["変更", r.updated],
-            ["取り消し", r.cancelled],
-          ],
-          "変わったものはありません",
-        )}`;
-      }
-      const message = formatReport(title, result);
-      if (apply) {
-        await admin.from("prop_sheet_sync_runs").insert({
-          action: "handovers",
-          target: `${result.label}（${result.date}）`,
-          applied_count: result.payload.length,
-          error_count: result.errors.length,
-          summary: message.slice(0, 4000),
-        });
+        title += await submit(
+          "handovers",
+          result.label,
+          result.requestItems,
+          { date: result.date, label: result.label, keep: result.keep, silent: result.silent },
+          result,
+          formatReport(`当日の持ち帰り（${result.label}）`, result),
+        );
       }
       return json({
         ok: true,
         version: FUNCTION_VERSION,
-        message,
+        message: formatReport(title, result),
         errors: result.errors,
         changes: [...result.added, ...result.changes],
         notices: result.notices,
-        pending: result.payload.length,
+        pending: result.requestItems.length,
       });
     }
 
