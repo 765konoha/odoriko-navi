@@ -545,6 +545,8 @@ export interface SyncReport {
   added: string[];
   /** 登録済みの小道具の変更 */
   changes: string[];
+  /** changes の見出し(矢印の読み方を添える) */
+  changesTitle?: string;
 }
 
 /**
@@ -648,7 +650,13 @@ export function buildHolderSync(
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
 ): SyncReport & { payload: HolderPayloadItem[] } {
-  const report: SyncReport = { errors: [], notices: [], added: [], changes: [] };
+  const report: SyncReport = {
+    errors: [],
+    notices: [],
+    added: [],
+    changes: [],
+    changesTitle: "変わるもの（前 → 後）",
+  };
   const nameErrors = new NameErrors();
   const payload: HolderPayloadItem[] = [];
   const duplicates = duplicateItemErrors(layout.items);
@@ -659,7 +667,6 @@ export function buildHolderSync(
       .filter((k, idx, all) => all.indexOf(k) !== idx),
   );
   const dbByKey = new Map(db.items.map((i) => [itemKey(i.category, i.identifier), i]));
-  let emptyRows = 0;
 
   for (const plan of planHolders(layout, baseCol)) {
     const { item, parsed } = plan;
@@ -679,20 +686,18 @@ export function buildHolderSync(
     };
     const label = `${item.category} ${item.identifier}`;
     const lines: string[] = [];
-    let hadError = false;
 
     // 保有者
     if (parsed.skip) {
       report.notices.push(
-        `${itemLabel(item)}: 「${(item.cells[plan.sourceCol ?? 0] ?? "").trim()}」のため保有者は変えません。`,
+        `${itemLabel(item)}: 「${(item.cells[plan.sourceCol ?? 0] ?? "").trim()}」のため持ち主は変えません。`,
       );
     } else if (plan.sourceCol != null && parsed.names.length === 0) {
       report.notices.push(
-        `${itemLabel(item)}: 「${(item.cells[plan.sourceCol] ?? "").trim()}」から名前が読み取れないため、保有者は変えません。`,
+        `${itemLabel(item)}: 「${(item.cells[plan.sourceCol] ?? "").trim()}」から名前が読み取れないため、持ち主は変えません。`,
       );
     } else if (parsed.names.length > 0) {
       const serials = resolveAll(item, parsed.names, resolve, nameErrors);
-      if (!serials) hadError = true;
       if (serials && !(existing && sameSet(serials, existing.holders))) {
         entry.holders = serials;
         lines.push(
@@ -705,7 +710,6 @@ export function buildHolderSync(
 
     // 状態
     if (plan.condition === null) {
-      hadError = true;
       report.errors.push(
         `${itemLabel(item)}の状態「${plan.conditionText}」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。`,
       );
@@ -721,9 +725,8 @@ export function buildHolderSync(
       if (entry.holders || entry.condition) {
         payload.push(entry);
         report.added.push(lines.join(" / ") || label);
-      } else if (!hadError) {
-        emptyRows++;
       }
+      // 持ち主も状態も無い行(#N/A など)は登録しない。毎回同じなので知らせない
       continue;
     }
     if (entry.holders || entry.condition) {
@@ -732,9 +735,6 @@ export function buildHolderSync(
     }
   }
   finishNameErrors(report, nameErrors);
-  if (emptyRows > 0) {
-    report.notices.push(`持ち主も状態も書かれていない ${emptyRows} 行は、登録していません。`);
-  }
   return { ...report, payload };
 }
 
@@ -751,16 +751,21 @@ export function buildHandoverSync(
   resolve: (name: string) => Resolution,
   db: DbSnapshot,
 ): SyncReport & { payload: HandoverPayloadItem[]; keep: string[]; date: string; label: string } {
-  const report: SyncReport = { errors: [], notices: [], added: [], changes: [] };
+  const report: SyncReport = {
+    errors: [],
+    notices: [],
+    added: [],
+    changes: [],
+    changesTitle: "持ち帰り（渡す人 → 持ち帰る人）",
+  };
   const nameErrors = new NameErrors();
   const payload: HandoverPayloadItem[] = [];
   const keep: string[] = [];
   const date = group.dates[group.dates.length - 1];
-  const label = `${group.name} ${group.dateText}`.trim();
+  const label = `${group.name} ${shortDate(group.dateText)}`.trim();
   const dbByKey = new Map(db.items.map((i) => [itemKey(i.category, i.identifier), i]));
   const dbById = new Map(db.items.map((i) => [i.id, i]));
   const seen = new Set<string>();
-  let unchanged = 0;
 
   for (const plan of planHandovers(layout, group)) {
     const { item } = plan;
@@ -772,7 +777,7 @@ export function buildHandoverSync(
     }
     if (!existing) {
       report.errors.push(
-        `${itemLabel(item)}はアプリに登録されていません。先に「保有者・状態を更新」を押してください。`,
+        `${itemLabel(item)}はアプリに登録されていません。先に「① 持ち主・状態を反映」をしてください。`,
       );
       continue;
     }
@@ -803,10 +808,8 @@ export function buildHandoverSync(
       continue;
     }
     const pendingSameDay = sameDay.find((t) => t.status === "pending");
-    if (!pendingSameDay && sameSet(receivers, existing.holders)) {
-      unchanged++;
-      continue;
-    }
+    // 持ち帰る人が今の持ち主と同じなら、受け渡しは要らない(知らせない)
+    if (!pendingSameDay && sameSet(receivers, existing.holders)) continue;
     seen.add(existing.id);
     payload.push({
       item_id: existing.id,
@@ -831,13 +834,27 @@ export function buildHandoverSync(
     );
   }
   finishNameErrors(report, nameErrors);
-  if (unchanged > 0) {
-    report.notices.push(`持ち帰る人が今の持ち主と同じ ${unchanged} 件は、受け渡しを作りません。`);
-  }
   return { ...report, payload, keep, date, label };
 }
 
 // ---------- 表示 ----------
+
+/** 「2026-11-15」→「11/15」。それ以外の書き方はそのまま */
+export function shortDate(text: string): string {
+  const m = text.match(/^\d{4}-(\d{2})-(\d{2})$/);
+  return m ? `${Number(m[1])}/${Number(m[2])}` : text;
+}
+
+/**
+ * 読む範囲を、列の記号ではなくお祭りの名前で言う(「ふくこい 11/15 のリレーまで」)。
+ * 列の記号は慣れていない人には分からないため。
+ */
+export function rangeLabel(layout: SheetLayout, baseCol: number): string {
+  const group = [...layout.groups].reverse().find((g) => g.col <= baseCol);
+  if (!group) return `${columnLetter(baseCol)}列まで`;
+  const name = `${group.name} ${shortDate(group.dateText)}`.trim();
+  return baseCol === group.col ? `${name} まで` : `${name} のリレーまで`;
+}
 
 const MAX_LINES = 15;
 const MAX_ADDED = 5;
@@ -859,7 +876,10 @@ export function formatReport(title: string, report: SyncReport): string {
     title,
     errors && report.hint ? `${errors}\n→ ${report.hint}` : errors,
     section(`新しく登録 ${report.added.length} 件`, report.added, MAX_ADDED),
-    section(`変更 ${report.changes.length} 件`, report.changes),
+    section(
+      `${report.changesTitle ?? "変わるもの"} ${report.changes.length} 件`,
+      report.changes,
+    ),
     section("お知らせ", report.notices),
     report.added.length + report.changes.length === 0 && report.errors.length === 0
       ? "反映が必要なものはありません。"

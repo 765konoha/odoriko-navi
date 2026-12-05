@@ -5,11 +5,11 @@ import { listSheetSyncRuns, type SheetSyncRun } from "../../../lib/propsAdminApi
 import { formatDateLabel, formatTime, toDateString } from "../../../lib/time";
 
 const SYNC_ACTION_LABEL: Record<SheetSyncRun["action"], string> = {
-  holders: "保有者・状態を更新",
-  handovers: "受け渡し予定を反映",
+  holders: "① 持ち主・状態を反映",
+  handovers: "② 当日の持ち帰りを反映",
 };
 
-/** スプレッドシートからの最後の反映(小道具担当がシートのボタンで行う) */
+/** スプレッドシートからの最後の反映(小道具担当がシートのメニュー・チェックボックスで行う) */
 function SheetSyncStatus() {
   const [runs, setRuns] = useState<SheetSyncRun[] | null>(null);
   useEffect(() => {
@@ -36,7 +36,7 @@ function SheetSyncStatus() {
                 {SYNC_ACTION_LABEL[r.action]}
               </span>
               <span className="text-slate-600">
-                {r.target ? `（${r.target}）` : ""} {r.appliedCount}件
+                {r.target ? `（${r.target}）` : ""} 反映 {r.appliedCount}件
               </span>
               {r.errorCount > 0 && (
                 <span className="font-bold text-red-600"> / エラー {r.errorCount}件</span>

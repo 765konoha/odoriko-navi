@@ -15,6 +15,8 @@ import {
   parseNames,
   planHandovers,
   planHolders,
+  rangeLabel,
+  shortDate,
   resolutionError,
   type DbSnapshot,
   type SheetLayout,
@@ -359,7 +361,7 @@ describe("buildHolderSync / buildHandoverSync", () => {
     ]);
     // 白① はちえこが持ち帰る(今の保有者はたくみ)。渡す人は使ったももか・あかね
     expect(result.errors).toEqual([
-      "提灯 白②（10行目）はアプリに登録されていません。先に「保有者・状態を更新」を押してください。",
+      "提灯 白②（10行目）はアプリに登録されていません。先に「① 持ち主・状態を反映」をしてください。",
     ]);
     // 太鼓1 のこの日の予定はスプシから外れたので取り消し
     expect(result.changes).toContain("取り消し: 太鼓 1（スプレッドシートの予定から外れたため）");
@@ -367,7 +369,7 @@ describe("buildHolderSync / buildHandoverSync", () => {
 });
 
 describe("buildHandoverSync(持ち帰る人が今の保有者と同じ)", () => {
-  it("受け渡しは作らず、お知らせにまとめる", () => {
+  it("受け渡しは作らず、お知らせも出さない(することが無いため)", () => {
     const resolve = createResolver({
       aliases: [],
       roster: [
@@ -388,9 +390,7 @@ describe("buildHandoverSync(持ち帰る人が今の保有者と同じ)", () => 
     const [harajuku] = findEventGroups(layout, "2026-08-29");
     const result = buildHandoverSync(layout, harajuku, resolve, db);
     expect(result.payload).toEqual([]);
-    expect(result.notices).toContain(
-      "持ち帰る人が今の持ち主と同じ 1 件は、受け渡しを作りません。",
-    );
+    expect(result.notices).toEqual([]);
   });
 });
 
@@ -420,8 +420,8 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     ]);
     const text = formatReport("【確認】", result);
     expect(text.match(/名前の直し方/g)).toHaveLength(1);
-    // 名前のエラーの行は「書かれていない行」に数えない
-    expect(result.notices).toEqual(["持ち主も状態も書かれていない 1 行は、登録していません。"]);
+    // 何も書かれていない行(白④)は、毎回同じなので知らせない
+    expect(result.notices).toEqual([]);
   });
 
   it("新しく登録するものは件数と数件の例だけ", () => {
@@ -436,6 +436,41 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     const text = formatReport("【確認】", result);
     expect(text).toContain("新しく登録 12 件");
     expect(text).toContain("…ほか 7 件");
-    expect(text).not.toContain("変更 ");
+    expect(text).not.toContain("変わるもの");
+  });
+
+  it("見出しはお祭りの名前と短い日付で言い、矢印の読み方を添える", () => {
+    const withEvents: string[][] = [
+      ["", "", "お祭り・イベント", "2025年からの保管者", "ふくこい", "リレー", "現在の保管者"],
+      ["", "", "日付", "", "2026-11-15", ""],
+      ["鈴", "1", "", "ちえこ", "", "たくみ"],
+    ];
+    const analyzed = analyzeSheet(withEvents, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    const layout = analyzed.layout;
+    expect(rangeLabel(layout, columnIndex("F"))).toBe("ふくこい 11/15 のリレーまで");
+    expect(rangeLabel(layout, columnIndex("E"))).toBe("ふくこい 11/15 まで");
+    expect(rangeLabel(layout, columnIndex("D"))).toBe("2025年からの保管者 まで");
+    expect(shortDate("2026-01-09")).toBe("1/9");
+    expect(shortDate("8/29・30")).toBe("8/29・30");
+
+    const resolve2 = createResolver({
+      aliases: [],
+      roster: [
+        { serial: "200", nickname: "ちえこ" },
+        { serial: "300", nickname: "たくみ" },
+      ],
+      serials: new Set(["200", "300"]),
+    });
+    const db2: DbSnapshot = {
+      items: [{ id: "i1", category: "鈴", identifier: "1", condition: "normal", holders: ["200"], isArchived: false }],
+      transfers: [],
+      names: new Map([["200", "ちえこ"], ["300", "たくみ"]]),
+    };
+    const [fukukoi] = findEventGroups(layout, "2026-11-15");
+    const handover = buildHandoverSync(layout, fukukoi, resolve2, db2);
+    expect(handover.label).toBe("ふくこい 11/15");
+    const text = formatReport("【確認】", handover);
+    expect(text).toContain("持ち帰り（渡す人 → 持ち帰る人） 1 件\n・鈴 1: ちえこ → たくみ");
   });
 });

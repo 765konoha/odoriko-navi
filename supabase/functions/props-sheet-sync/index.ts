@@ -1,7 +1,7 @@
 // Supabase Edge Function: props-sheet-sync
 //
 // 小道具担当のスプレッドシート(Apps Script)から呼ばれ、次の2つを反映する。
-//   * action "holders"   … 保有者・状態の更新(基準の列まで)
+//   * action "holders"   … 持ち主・状態の反映(読む範囲の列まで)
 //   * action "handovers" … お祭り当日の持ち帰り(対象日の受け渡し予定)
 // apply が false なら確認だけ(DB は変えない)。
 //
@@ -20,12 +20,14 @@ import {
   findEventGroups,
   formatReport,
   isTimelineColumn,
+  rangeLabel,
+  shortDate,
   type DbSnapshot,
   type DbTransfer,
 } from "../_shared/propSheet.ts";
 
 // 差し替えたことを確かめられるよう、結果に出す
-const FUNCTION_VERSION = "2026-12-04a";
+const FUNCTION_VERSION = "2026-12-05a";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -46,6 +48,12 @@ function sameToken(a: string, b: string): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return diff === 0;
+}
+
+/** 「新しく登録 3 件・持ち主の変更 2 件」。0 件のものは出さない */
+function countLine(parts: [string, number][], none: string): string {
+  const shown = parts.filter(([, n]) => n > 0).map(([label, n]) => `${label} ${n} 件`);
+  return shown.length > 0 ? shown.join("・") : none;
 }
 
 /** 受け取ったシートを、決まった大きさの文字列の表にそろえる */
@@ -235,28 +243,36 @@ Deno.serve(async (req) => {
       const baseCol = columnIndex(body.baseColumn ?? "");
       if (!isTimelineColumn(layout, baseCol)) {
         return fail(
-          `基準の列「${body.baseColumn ?? ""}」が選べません。D列から「現在の保管者」の手前までの列を選んでください。`,
+          "①の右のセルの「読む範囲」が読めません。「最新（終わったお祭りまで）」を選んでください。",
         );
       }
       const { db, serials, roster } = await loadSnapshot(admin, null);
       const resolve = createResolver({ aliases, roster, serials });
       const result = buildHolderSync(layout, baseCol, resolve, db);
-      const target = `${columnLetter(baseCol)}列まで`;
+      const target = rangeLabel(layout, baseCol);
+      const targetWithColumn = `${target}（${columnLetter(baseCol)}列）`;
       let title = `${head}持ち主・状態（${target}）`;
       if (apply && result.payload.length > 0) {
         const { data, error } = await admin.rpc("prop_sheet_apply_holders", {
           p_items: result.payload,
-          p_note: `スプレッドシートから反映（${target}）`,
+          p_note: `スプレッドシートから反映（${targetWithColumn}）`,
         });
         if (error) throw error;
         const r = data as { created: number; holders: number; conditions: number };
-        title += `\n新しく登録 ${r.created} 件 / 持ち主の変更 ${r.holders} 件 / 状態の変更 ${r.conditions} 件`;
+        title += `\n${countLine(
+          [
+            ["新しく登録", r.created],
+            ["持ち主の変更", r.holders],
+            ["状態の変更", r.conditions],
+          ],
+          "変わったものはありません",
+        )}`;
       }
       const message = formatReport(title, result);
       if (apply) {
         await admin.from("prop_sheet_sync_runs").insert({
           action: "holders",
-          target,
+          target: targetWithColumn,
           applied_count: result.payload.length,
           error_count: result.errors.length,
           summary: message.slice(0, 4000),
@@ -274,16 +290,16 @@ Deno.serve(async (req) => {
     }
 
     if (body.action === "handovers") {
-      if (!targetDate) return fail("対象日を入れてください。");
+      if (!targetDate) return fail("②の右のセルに、お祭りの日を入れてください。");
       const groups = findEventGroups(layout, targetDate);
       if (groups.length === 0) {
         return fail(
-          `${targetDate} に当たるお祭りの列が見つかりませんでした。見出しの日付を確認してください。`,
+          `${shortDate(targetDate)} のお祭りが見つかりませんでした。②の右のセルの日付と、表の「日付」の行を確かめてください（複数日のお祭りは最終日の日付）。`,
         );
       }
       if (groups.length > 1) {
         return fail(
-          `${targetDate} に当たるお祭りが複数あります（${groups.map((g) => g.name).join("、")}）。日付を確認してください。`,
+          `${shortDate(targetDate)} のお祭りが複数あります（${groups.map((g) => g.name).join("、")}）。「日付」の行を確かめてください。`,
         );
       }
       const group = groups[0];
@@ -301,7 +317,14 @@ Deno.serve(async (req) => {
         });
         if (error) throw error;
         const r = data as { created: number; updated: number; cancelled: number };
-        title += `\n受け渡し予定 作成 ${r.created} 件 / 更新 ${r.updated} 件 / 取り消し ${r.cancelled} 件`;
+        title += `\n受け渡し予定: ${countLine(
+          [
+            ["作成", r.created],
+            ["変更", r.updated],
+            ["取り消し", r.cancelled],
+          ],
+          "変わったものはありません",
+        )}`;
       }
       const message = formatReport(title, result);
       if (apply) {

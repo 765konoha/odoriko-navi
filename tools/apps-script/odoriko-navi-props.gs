@@ -2,7 +2,7 @@
  * 踊り子ナビ 小道具連携(小道具担当のスプレッドシートに貼るスクリプト)
  *
  * 「2026」シートの上部の操作欄から、踊り子ナビへ反映する。
- *   ① 持ち主・状態を反映   … 基準の列(D列。ふだんは「最新」)まで で、一番右に書かれた人を持ち主にする
+ *   ① 持ち主・状態を反映   … 読む範囲(D列。ふだんは「最新」)までで、一番右に書かれた人を持ち主にする
  *   ② 当日の持ち帰りを反映 … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
  * PC はメニュー「踊り子ナビ」、スマホは「確認だけ」「反映する」のチェックボックス。
  *
@@ -10,7 +10,7 @@
  * このスクリプトはシートを丸ごと送り、返ってきた結果を表示するだけ。
  * 設計: https://github.com/765konoha/odoriko-navi/blob/main/docs/PROPS_SHEET_SYNC.md
  *
- * 最初に1回: メニュー「踊り子ナビ」→「初期設定」(合言葉の登録とスマホ用の仕組みの有効化)
+ * 最初に1回: メニュー「踊り子ナビ」→「（管理者用）初期設定」(合言葉の登録とスマホ用の仕組みの有効化)
  */
 
 // 踊り子ナビの受付口。貼り付けるときに、Supabase のプロジェクトの値に置き換える
@@ -22,7 +22,7 @@ const ALIAS_SHEET = '名前対応表';
 // 操作欄はC列の見出しの先頭で探す(以前の見出しでも動くようにしておく)
 const LABELS_HOLDERS = ['①', '■保有者・状態を更新'];
 const LABELS_HANDOVERS = ['②', '■受け渡し予定を反映'];
-// 基準の列の選択肢の先頭。今日までに終わったお祭り(とそのリレー列)までを読む
+// 読む範囲の選択肢の先頭。今日までに終わったお祭り(とそのリレー列)までを読む
 const CHOICE_LATEST = '最新（終わったお祭りまで）';
 const LABEL_RESULT = '結果';
 const LABEL_HEADER = 'お祭り・イベント';
@@ -42,8 +42,8 @@ function onOpen() {
     .addItem('① 持ち主・状態を反映', 'runHoldersFromButton')
     .addItem('② 当日の持ち帰りを反映', 'runHandoversFromButton')
     .addSeparator()
-    .addItem('読む範囲の選択肢を作り直す', 'refreshColumnChoices')
-    .addItem('初期設定（最初に1回）', 'setup')
+    .addItem('（管理者用）読む範囲の選択肢を作り直す', 'refreshColumnChoices')
+    .addItem('（管理者用）初期設定', 'setup')
     .addToUi();
   try {
     refreshAllColumnChoices_();
@@ -63,7 +63,8 @@ function setup() {
   const has = !!props.getProperty('SYNC_TOKEN');
   const res = ui.prompt(
     '初期設定',
-    '踊り子ナビの合言葉（PROPS_SYNC_TOKEN と同じ値）を入力してください。\n' +
+    '管理者用の設定です。わからない場合は「キャンセル」を押してください。\n\n' +
+      '踊り子ナビの合言葉（PROPS_SYNC_TOKEN と同じ値）を入力してください。\n' +
       (has ? '設定済みの合言葉を変えない場合は、空欄のまま OK。' : '空欄のまま OK を押すと、新しく作って表示します。'),
     ui.ButtonSet.OK_CANCEL,
   );
@@ -103,7 +104,7 @@ function runWithDialog_(action) {
   const ui = SpreadsheetApp.getUi();
   const sheet = targetSheet_();
   const preview = callSync_(sheet, action, false);
-  writeResult_(sheet, preview, 'PC・確認');
+  writeResult_(sheet, preview, '確認');
   if (!preview.ok || (preview.changes || []).length === 0) {
     ui.alert(preview.message);
     return;
@@ -114,8 +115,21 @@ function runWithDialog_(action) {
   const answer = ui.alert('踊り子ナビ', preview.message + '\n\n' + question, ui.ButtonSet.YES_NO);
   if (answer !== ui.Button.YES) return;
   const result = callSync_(sheet, action, true);
-  writeResult_(sheet, result, 'PC・反映');
-  ui.alert(result.message);
+  writeResult_(sheet, result, '反映');
+  ui.alert(afterApplyMessage_(result));
+}
+
+/**
+ * 反映した後のポップアップ。中身は確認のときに見たので、件数だけにする
+ * (全文は結果欄に残る)。
+ */
+function afterApplyMessage_(result) {
+  if (!result.ok) return result.message;
+  const head = String(result.message || '').split('\n\n')[0];
+  const errors = (result.errors || []).length;
+  return head + (errors > 0
+    ? '\n\nエラーの ' + errors + ' 件は反映していません。シートを直したら、もう一度実行してください。'
+    : '');
 }
 
 // ---------- スマホ(チェックボックス) ----------
@@ -140,7 +154,7 @@ function onEditInstalled(e) {
     const apply = col === COL_APPLY;
     writeResult_(sheet, { ok: true, message: '実行中…' }, '');
     const result = callSync_(sheet, action, apply);
-    writeResult_(sheet, result, apply ? 'スマホ・反映' : 'スマホ・確認');
+    writeResult_(sheet, result, apply ? '反映' : '確認');
   } finally {
     range.setValue(false);
     lock.releaseLock();
@@ -153,7 +167,7 @@ function callSync_(sheet, action, apply) {
   try {
     const token = PropertiesService.getScriptProperties().getProperty('SYNC_TOKEN');
     if (!token) {
-      return { ok: false, message: '合言葉が未設定です。PC でメニュー「踊り子ナビ」→「初期設定」を行ってください。' };
+      return { ok: false, message: 'まだ初期設定がされていません。管理者に連絡してください（管理者は PC でメニュー「踊り子ナビ」→「（管理者用）初期設定」）。' };
     }
     const rows = controlRows_(sheet);
     if (!rows) {
@@ -269,19 +283,22 @@ function writeResult_(sheet, result, how) {
     const changes = (result.changes || []).length;
     const summary = !result.ok
       ? message.split('\n')[0]
-      : how.indexOf('反映') >= 0
-        ? '反映しました' + (errors > 0 ? '（エラー ' + errors + ' 件は未反映）' : '')
+      : how === '反映'
+        ? '反映しました' + (errors > 0 ? '（エラーの ' + errors + ' 件は反映していません）' : '')
         : errors === 0 && changes === 0
-          ? '反映が必要なものはありません'
-          : 'エラー ' + errors + ' 件 / 反映する内容 ' + changes + ' 件';
-    text = stamp + '（' + how + '）' + summary + '　※セルを選ぶと全文\n\n' + message;
+          ? '確認：反映が必要なものはありません'
+          : '確認：' + [
+              errors > 0 ? 'エラー ' + errors + ' 件' : '',
+              changes > 0 ? '反映できるもの ' + changes + ' 件' : '',
+            ].filter(String).join('・');
+    text = stamp + ' ' + summary + '　→ セルを選ぶと全文\n\n' + message;
   }
   sheet.getRange(rows.result, COL_INPUT).setValue(text.slice(0, 5000));
 }
 
-// ---------- 基準の列の選択肢 ----------
+// ---------- 読む範囲の選択肢 ----------
 
-/** 操作欄のあるすべてのシートで、基準の列の選択肢を作り直す */
+/** 操作欄のあるすべてのシートで、読む範囲の選択肢を作り直す */
 function refreshAllColumnChoices_() {
   SpreadsheetApp.getActive().getSheets().forEach((s) => {
     try {
