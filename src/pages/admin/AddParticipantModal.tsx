@@ -39,6 +39,8 @@ export default function AddParticipantModal({
   const [roleId, setRoleId] = useState("");
   const [name, setName] = useState("");
   const [nickname, setNickname] = useState("");
+  // 名簿に載せないときの呼び名
+  const [masterNickname, setMasterNickname] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,12 +113,15 @@ export default function AddParticipantModal({
         // ニックネームが空なら名前を使う(アプリの表示やスプレッドシートの照合に使うため)
         nickname: shownName,
         roleId: roleId || null,
+        masterNickname: festival ? undefined : masterNickname,
       });
       onDone(
         added,
         festival
           ? `${added}(${shownName})を追加し、${festival.name}の名簿に載せました。`
-          : `${added} を追加しました。名前は付いていません。スプレッドシートの小道具連携で使うときは、「名前対応表」にこのシリアルを書いてください。`,
+          : masterNickname.trim()
+            ? `${added}(${masterNickname.trim()})を追加しました。`
+            : `${added} を追加しました。ニックネームは、一覧の「編集」からあとで付けられます。`,
       );
     } catch (err) {
       setError(friendlyError(err));
@@ -201,10 +206,18 @@ export default function AddParticipantModal({
             </select>
           </label>
           {!festival && (
-            <p className="-mt-2 text-xs leading-relaxed text-slate-500">
-              名前は祭りの名簿が持っています。載せない場合は名前が付かず、一覧にはシリアルだけが出ます。
-              名前を付けたいときは、祭りを選んでください。
-            </p>
+            <label className="block">
+              <span className="text-sm font-medium text-slate-600">ニックネーム</span>
+              <input
+                value={masterNickname}
+                onChange={(e) => setMasterNickname(e.target.value)}
+                placeholder="例: たくみ"
+                className={inputClass}
+              />
+              <span className="mt-1 block text-xs leading-relaxed text-slate-500">
+                アプリの表示と、スプレッドシートの名前の照合に使います。名簿に載せない人の呼び名です。
+              </span>
+            </label>
           )}
 
           {festival && (

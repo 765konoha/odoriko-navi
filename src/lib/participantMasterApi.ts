@@ -204,6 +204,8 @@ export interface NewParticipantInput {
   nickname: string;
   /** 名簿に載せるときの役職。null なら踊り子一般 */
   roleId: string | null;
+  /** 名簿に載せないときの呼び名(マスタのニックネーム。空なら付けない) */
+  masterNickname?: string;
 }
 
 /**
@@ -222,8 +224,8 @@ export async function addParticipant(input: NewParticipantInput): Promise<string
       ...mockMaster(),
       {
         serial,
-        name: input.festival ? input.name : null,
-        nickname: input.festival ? input.nickname : null,
+        name: input.festival ? input.name : input.masterNickname?.trim() || null,
+        nickname: input.festival ? input.nickname : input.masterNickname?.trim() || null,
         festivalNames: input.festival ? [input.festival.name] : [],
         attendanceCount: 0,
         propCount: 0,
@@ -251,8 +253,32 @@ export async function addParticipant(input: NewParticipantInput): Promise<string
       input.roleId ? [input.roleId] : [],
     );
   } else {
-    const { error } = await client().from("participants").insert({ serial });
+    const nickname = input.masterNickname?.trim() ?? "";
+    const { error } = await client()
+      .from("participants")
+      .insert(nickname ? { serial, nickname } : { serial });
     if (error) throw error;
   }
   return serial;
+}
+
+/**
+ * 踊り子マスタのニックネーム(どの名簿にも載っていない人の呼び名)を保存する。
+ * 空にすると消す。名簿に載っている人は名簿の名前が優先される。
+ */
+export async function updateMasterNickname(serial: string, nickname: string): Promise<void> {
+  const value = nickname.trim();
+  if (!supabase) {
+    mockRows = mockMaster().map((r) =>
+      r.serial === serial && r.festivalNames.length === 0
+        ? { ...r, name: value || null, nickname: value || null }
+        : r,
+    );
+    return;
+  }
+  const { error } = await client()
+    .from("participants")
+    .update({ nickname: value || null })
+    .eq("serial", serial);
+  if (error) throw error;
 }

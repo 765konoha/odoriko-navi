@@ -15,6 +15,7 @@ import {
   parseNames,
   planHandovers,
   planHolders,
+  holderUnknown,
   rangeLabel,
   shortDate,
   resolutionError,
@@ -136,13 +137,14 @@ const grid: string[][] = [
   ["", "", "日付", "", "8/29・30", "", "8/9-12", "", "", "", "", ""],
   ["", "", "演舞作品"],
   ["", "", "ステージ/流し"],
-  ["提\n灯", "白①", "", "ちえこ", "ももか・あかね", "ちえこ", "", "", "", "", "", ""],
-  ["", "白②", "", "ちえこ", "たくみ", "", "", "", "", "", "", "故障"],
-  ["", "赤①", "", "ちえこ", "", "", "みや", "はむ", "", "", "", ""],
-  ["", "赤②", "", "ちえこ", "", "", "", "", "", "", "", ""],
-  ["", "予備", "", "カナダチームへ貸出", "", "", "", "", "", "", "", ""],
-  ["", "予備", "", "", "", "", "", "", "", "", "", ""],
-  ["太\n鼓", "１", "", "ちえこ", "", "", "みや/ねお", "", "ねお→ちえこ", "", "", "こわれた"],
+  // J列「現在の保管者」はシートの数式(最後に書かれた人。分からなければ #N/A)
+  ["提\n灯", "白①", "", "ちえこ", "ももか・あかね", "ちえこ", "", "", "", "ちえこ", "", ""],
+  ["", "白②", "", "ちえこ", "たくみ", "", "", "", "", "たくみ", "", "故障"],
+  ["", "赤①", "", "ちえこ", "", "", "みや", "はむ", "", "はむ", "", ""],
+  ["", "赤②", "", "ちえこ", "", "", "", "", "", "ちえこ", "", ""],
+  ["", "予備", "", "カナダチームへ貸出", "", "", "", "", "", "カナダチームへ貸出", "", ""],
+  ["", "予備", "", "", "", "", "", "", "", "#N/A", "", ""],
+  ["太\n鼓", "１", "", "ちえこ", "", "", "みや/ねお", "", "ねお→ちえこ", "ねお→ちえこ", "", "こわれた"],
 ];
 
 function layoutOf(): SheetLayout {
@@ -332,14 +334,13 @@ describe("buildHolderSync / buildHandoverSync", () => {
       "赤②",
       "1",
     ]);
-    // 予備は重複のため反映しない。太鼓1 は状態が読めない
+    // 予備の片方は現在の保管者が #N/A なので、重複にも数えない。太鼓1 は状態が読めない
     expect(result.errors).toEqual([
-      "提灯「予備」が2行あります（13・14行目）。番号を区別してください。",
       "太鼓 1（15行目）の状態「こわれた」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。",
     ]);
     // 1点につき1行にまとめる
     expect(result.changes).toContain("提灯 白②: ちえこ → たくみ、状態を「故障」に");
-    expect(formatReport("【確認】", result)).toContain("エラー 2 件");
+    expect(formatReport("【確認】", result)).toContain("エラー 1 件");
   });
 
   it("受け渡し: 名前が特定できなければエラー、アプリに無い小道具もエラー", () => {
@@ -406,10 +407,10 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
   const sheet: string[][] = [
     ["", "", "お祭り・イベント", "2025年からの保管者", "現在の保管者"],
     ["", "", "日付"],
-    ["提\n灯", "白①", "", "たくみ"],
-    ["", "白②", "", "たくみ"],
-    ["", "白③", "", "ちえこ"],
-    ["", "白④", "", ""],
+    ["提\n灯", "白①", "", "たくみ", "たくみ"],
+    ["", "白②", "", "たくみ", "たくみ"],
+    ["", "白③", "", "ちえこ", "ちえこ"],
+    ["", "白④", "", "", "#N/A"],
   ];
   const resolve = createResolver({
     aliases: [],
@@ -435,7 +436,7 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     const many: string[][] = [
       ["", "", "お祭り・イベント", "2025年からの保管者", "現在の保管者"],
       ["", "", "日付"],
-      ...Array.from({ length: 12 }, (_, i) => [i === 0 ? "鈴" : "", String(i + 1), "", "ちえこ"]),
+      ...Array.from({ length: 12 }, (_, i) => [i === 0 ? "鈴" : "", String(i + 1), "", "ちえこ", "ちえこ"]),
     ];
     const analyzed = analyzeSheet(many, 2026);
     if ("error" in analyzed) throw new Error(analyzed.error);
@@ -457,7 +458,7 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     const withEvents: string[][] = [
       ["", "", "お祭り・イベント", "2025年からの保管者", "ふくこい", "リレー", "現在の保管者"],
       ["", "", "日付", "", "2026-11-15", ""],
-      ["鈴", "1", "", "ちえこ", "", "たくみ"],
+      ["鈴", "1", "", "ちえこ", "", "たくみ", "たくみ"],
     ];
     const analyzed = analyzeSheet(withEvents, 2026);
     if ("error" in analyzed) throw new Error(analyzed.error);
@@ -486,5 +487,52 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     expect(handover.label).toBe("ふくこい 11/15");
     const text = formatReport("【確認】", handover);
     expect(text).toContain("持ち帰り（渡す人 → 持ち帰る人） 1 件\n・鈴 1: ちえこ → たくみ");
+  });
+});
+
+describe("現在の保管者が不明な行(小道具担当の決まりで登録しない)", () => {
+  const sheet: string[][] = [
+    ["", "", "お祭り・イベント", "2025年からの保管者", "ふくこい", "リレー", "現在の保管者"],
+    ["", "", "日付", "", "2026-11-15", ""],
+    ["太\n鼓", "1", "", "ちえこ", "", "", "ちえこ"],
+    ["", "なし", "", "", "", "", "#N/A"],
+    ["", "なし", "", "", "", "", "#N/A"],
+    ["", "なし", "", "なぞの人", "", "", "#N/A"],
+    ["", "2", "", "", "", "", "不明"],
+    ["", "3", "", "", "", "", ""],
+    ["", "4", "", "", "なぞの人", "", "#N/A"],
+  ];
+  const resolve = createResolver({
+    aliases: [],
+    roster: [{ serial: "200", nickname: "ちえこ" }],
+    serials: new Set(["200"]),
+  });
+  const db: DbSnapshot = { items: [], transfers: [], names: new Map([["200", "ちえこ"]]) };
+  const layoutOfSheet = () => {
+    const analyzed = analyzeSheet(sheet, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    return analyzed.layout;
+  };
+
+  it("#N/A・空欄・「不明」の行は登録せず、番号の重なりや名前のエラーにも出さない", () => {
+    const layout = layoutOfSheet();
+    expect(layout.items.filter((i) => holderUnknown(layout, i)).map((i) => i.identifier)).toEqual([
+      "なし",
+      "なし",
+      "なし",
+      "2",
+      "3",
+      "4",
+    ]);
+    const result = buildHolderSync(layout, columnIndex("F"), resolve, db);
+    expect(result.errors).toEqual([]);
+    expect(result.requestItems.map((r) => r.line)).toEqual(["太鼓 1: ちえこ"]);
+  });
+
+  it("当日の持ち帰りでも、登録していない不明な行はエラーにしない", () => {
+    const layout = layoutOfSheet();
+    const [fukukoi] = findEventGroups(layout, "2026-11-15");
+    const result = buildHandoverSync(layout, fukukoi, resolve, db);
+    expect(result.errors).toEqual([]);
   });
 });

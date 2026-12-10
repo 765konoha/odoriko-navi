@@ -328,12 +328,15 @@ export async function decideSheetRequest(
   id: string,
   approve: boolean,
   selected: number[] = [],
-): Promise<void> {
+): Promise<{ nicknames: number }> {
   requireOnline();
-  const { error } = await client().rpc("prop_sheet_decide_request", {
+  const { data, error } = await client().rpc("prop_sheet_decide_request", {
     p_id: id,
     p_approve: approve,
     p_selected: selected,
   });
   if (error) throw new Error(error.message);
+  // 名前対応表から名前を入れた人数(0032 より前は返らない)
+  const nicknames = (data as { nicknames?: number } | null)?.nicknames;
+  return { nicknames: typeof nicknames === "number" ? nicknames : 0 };
 }
