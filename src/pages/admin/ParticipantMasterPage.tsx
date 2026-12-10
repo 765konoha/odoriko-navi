@@ -16,6 +16,7 @@ import { compareSerial } from "../../lib/audience";
 import { toDateString } from "../../lib/time";
 import { AdminLoadError } from "../../components/admin/AdminErrorNotice";
 import { LOAD_ERROR_MESSAGE, reportAdminError } from "../../lib/adminError";
+import AddParticipantModal from "./AddParticipantModal";
 
 const inputClass =
   "mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm";
@@ -539,6 +540,7 @@ export default function ParticipantMasterPage() {
   const [filter, setFilter] = useState<FilterKey>("all");
   const [action, setAction] = useState<Action | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   const load = useCallback(async () => {
     const rows = await listParticipantMaster();
@@ -594,12 +596,41 @@ export default function ParticipantMasterPage() {
   return (
     <div className="space-y-4">
       <div>
-        <h1 className="text-lg font-bold text-slate-800">踊り子マスタ</h1>
+        <div className="flex items-center gap-2">
+          <h1 className="flex-1 text-lg font-bold text-slate-800">踊り子マスタ</h1>
+          <button
+            type="button"
+            onClick={() => {
+              setNotice(null);
+              setAction(null);
+              setAdding(true);
+            }}
+            className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-bold text-white"
+          >
+            ＋ 踊り子を追加
+          </button>
+        </div>
         <p className="mt-1 text-xs leading-relaxed text-slate-500">
           全部の祭りで共通のシリアルの一覧です(シリアル選択画面にもこの一覧が出ます)。
           シリアルや名前の間違いは「編集」で直せます。打ち間違いで増えたシリアルは、正しいシリアルへ統合するか削除してください。
+          名簿に無い人は「＋ 踊り子を追加」で足せます。
         </p>
       </div>
+
+      {adding && (
+        <AddParticipantModal
+          entries={all}
+          onClose={() => setAdding(false)}
+          onDone={(serial, message) => {
+            setAdding(false);
+            setNotice(message);
+            // 追加した人がすぐ見えるように絞り込む
+            setFilter("all");
+            setQuery(serial);
+            runLoad();
+          }}
+        />
+      )}
 
       {notice && (
         <p className="rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
