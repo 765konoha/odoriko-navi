@@ -98,14 +98,17 @@ function RequestCard({
     setBusy(true);
     setError(null);
     try {
-      await decideSheetRequest(
+      const result = await decideSheetRequest(
         request.id,
         approve,
         selected.map(({ index }) => index),
       );
       await onDone(
         approve
-          ? `${selected.length} 件を反映しました。`
+          ? `${selected.length} 件を反映しました。` +
+              (result.nicknames > 0
+                ? `名前対応表から ${result.nicknames} 人のニックネームを踊り子マスタに入れました。`
+                : "")
           : "申請を却下しました。",
       );
     } catch (err) {

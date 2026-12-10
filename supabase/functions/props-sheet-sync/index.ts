@@ -28,7 +28,7 @@ import {
 } from "../_shared/propSheet.ts";
 
 // 差し替えたことを確かめられるよう、結果に出す
-const FUNCTION_VERSION = "2026-12-10a";
+const FUNCTION_VERSION = "2026-12-10b";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -87,8 +87,13 @@ async function loadSnapshot(admin: Admin, date: string | null): Promise<{
   roster: { serial: string; nickname: string }[];
 }> {
   const [participants, roster, display, items, coHolders] = await Promise.all([
-    selectAll<{ serial: string }>((f, t) =>
-      admin.from("participants").select("serial").range(f, t),
+    // nickname は 0032 で足した列。まだ流していなければシリアルだけ読む
+    selectAll<{ serial: string; nickname?: string | null }>((f, t) =>
+      admin.from("participants").select("serial, nickname").range(f, t),
+    ).catch(() =>
+      selectAll<{ serial: string; nickname?: string | null }>((f, t) =>
+        admin.from("participants").select("serial").range(f, t),
+      ),
     ),
     selectAll<{ serial: string; nickname: string }>((f, t) =>
       admin.from("festival_participants").select("serial, nickname").range(f, t),
@@ -171,10 +176,15 @@ async function loadSnapshot(admin: Admin, date: string | null): Promise<{
     ),
     names: new Map(display.map((d) => [d.serial, d.nickname || d.name])),
   };
+  // 名簿に載っていない人は、踊り子マスタのニックネームでも照合する(0032)
+  const listed = new Set(roster.map((r) => r.serial));
+  const masterOnly = participants
+    .filter((p) => !listed.has(p.serial) && (p.nickname ?? "").trim() !== "")
+    .map((p) => ({ serial: p.serial, nickname: (p.nickname ?? "").trim() }));
   return {
     db,
     serials: new Set(participants.map((p) => p.serial)),
-    roster,
+    roster: [...roster, ...masterOnly],
   };
 }
 
@@ -282,7 +292,7 @@ Deno.serve(async (req) => {
           "holders",
           target,
           result.requestItems,
-          { column: columnLetter(baseCol) },
+          { column: columnLetter(baseCol), aliases },
           result,
           formatReport(`持ち主・状態（${targetWithColumn}）`, result),
         );
@@ -322,7 +332,14 @@ Deno.serve(async (req) => {
           "handovers",
           result.label,
           result.requestItems,
-          { date: result.date, label: result.label, keep: result.keep, silent: result.silent },
+          {
+            date: result.date,
+            label: result.label,
+            keep: result.keep,
+            silent: result.silent,
+            // 承認したとき、名前の無い人のニックネームにする(0032)
+            aliases,
+          },
           result,
           formatReport(`当日の持ち帰り（${result.label}）`, result),
         );

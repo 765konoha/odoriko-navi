@@ -6,6 +6,7 @@ import {
   listRegistrations,
   mergeParticipant,
   renameParticipant,
+  updateMasterNickname,
   updateRegistrations,
   type MasterChangeLine,
   type MasterRegistration,
@@ -104,6 +105,8 @@ function EditPanel({
   onCancel: () => void;
 }) {
   const [serial, setSerial] = useState(entry.serial);
+  // 名簿に載っていない人の呼び名(マスタのニックネーム)
+  const [masterNickname, setMasterNickname] = useState(entry.nickname ?? "");
   const [renameLines, setRenameLines] = useState<MasterChangeLine[] | null>(null);
   const [original, setOriginal] = useState<MasterRegistration[] | null>(null);
   const [rows, setRows] = useState<MasterRegistration[]>([]);
@@ -181,6 +184,22 @@ function EditPanel({
     }
   }
 
+  async function saveMasterNickname() {
+    setBusy(true);
+    setError(null);
+    try {
+      await updateMasterNickname(entry.serial, masterNickname);
+      onDone(
+        masterNickname.trim()
+          ? `${entry.serial} のニックネームを「${masterNickname.trim()}」にしました。`
+          : `${entry.serial} のニックネームを消しました。`,
+      );
+    } catch (err) {
+      setError(actionErrorMessage("master:nickname", err));
+      setBusy(false);
+    }
+  }
+
   const renameBlocked = renameLines?.some((l) => l.level === "error") ?? false;
 
   return (
@@ -225,16 +244,37 @@ function EditPanel({
 
       <section className="space-y-2">
         <p className="text-sm font-medium text-slate-600">
-          名前・ニックネーム(祭りごとの名簿)
+          {original !== null && rows.length === 0
+            ? "ニックネーム(名簿に載っていない人)"
+            : "名前・ニックネーム(祭りごとの名簿)"}
         </p>
         {original === null && !error && (
           <p className="text-sm text-slate-500">読み込み中…</p>
         )}
         {original !== null && rows.length === 0 && (
-          <p className="text-xs text-slate-500">
-            どの祭りの名簿にも載っていないため、名前はありません。
-            名前は祭りの「参加者」で名簿に登録すると付きます。
-          </p>
+          <div className="space-y-2 rounded-lg bg-slate-50 p-3">
+            <label className="block">
+              <span className="sr-only">ニックネーム</span>
+              <input
+                value={masterNickname}
+                onChange={(e) => setMasterNickname(e.target.value)}
+                placeholder="例: たくみ"
+                className={inputClass}
+              />
+            </label>
+            <p className="text-xs leading-relaxed text-slate-500">
+              どの祭りの名簿にも載っていない人の呼び名です。アプリの表示と、スプレッドシートの名前の照合に使います。
+              祭りの名簿に載せると、名簿の名前が優先されます。
+            </p>
+            <button
+              type="button"
+              onClick={() => void saveMasterNickname()}
+              disabled={busy || masterNickname.trim() === (entry.nickname ?? "").trim()}
+              className="w-full rounded-xl bg-emerald-700 py-2.5 text-sm font-bold text-white disabled:opacity-40"
+            >
+              ニックネームを保存
+            </button>
+          </div>
         )}
         {rows.map((r) => (
           <div key={r.id} className="rounded-lg bg-slate-50 p-3">
