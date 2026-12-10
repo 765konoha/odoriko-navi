@@ -5,7 +5,8 @@
  * 申請は踊り子ナビの管理画面(小道具管理)で、小道具ごとに選んで承認したときに反映される。
  *   ① 持ち主・状態を反映   … 読む範囲(D列。ふだんは「最新」)までで、一番右に書かれた人を持ち主にする
  *   ② 当日の持ち帰りを反映 … 対象日(D列)のお祭りの持ち帰りを、その日の受け渡し予定にする
- * PC はメニュー「踊り子ナビ」、スマホは「確認だけ」「申請する」のチェックボックス。
+ * 操作欄のチェックボックス「まず確認」「よければ申請」で動く(PC・スマホ共通)。
+ * PC はメニュー「踊り子ナビ」からも実行できる(確認のポップアップが出る)。
  *
  * どのセルを誰と読むかは、踊り子ナビ側(Edge Function props-sheet-sync)が決める。
  * このスクリプトはシートを丸ごと送り、返ってきた結果を表示するだけ。
@@ -28,7 +29,7 @@ const CHOICE_LATEST = '最新（終わったお祭りまで）';
 const LABEL_RESULT = '結果';
 const LABEL_HEADER = 'お祭り・イベント';
 const LABEL_DATE = '日付';
-// 操作欄の列(1 始まり): C=見出し D=入力 G=「確認だけ」 I=「申請する」
+// 操作欄の列(1 始まり): C=見出し D=入力 E=入力の説明 G=「まず確認」 I=「よければ申請」
 const COL_LABEL = 3;
 const COL_INPUT = 4;
 const COL_CONFIRM = 7;
@@ -40,8 +41,8 @@ const SEARCH_ROWS = 12;
 function onOpen() {
   SpreadsheetApp.getUi()
     .createMenu('踊り子ナビ')
-    .addItem('① 持ち主・状態を反映', 'runHoldersFromButton')
-    .addItem('② 当日の持ち帰りを反映', 'runHandoversFromButton')
+    .addItem('① 今の持ち主・状態を確認・申請', 'runHoldersFromButton')
+    .addItem('② お祭り当日の持ち帰りを確認・申請', 'runHandoversFromButton')
     .addSeparator()
     .addItem('（管理者用）読む範囲の選択肢を作り直す', 'refreshColumnChoices')
     .addItem('（管理者用）初期設定', 'setup')
