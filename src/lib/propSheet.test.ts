@@ -458,7 +458,7 @@ describe("エラーの見せ方(慣れていない人が読む前提)", () => {
     const withEvents: string[][] = [
       ["", "", "お祭り・イベント", "2025年からの保管者", "ふくこい", "リレー", "現在の保管者"],
       ["", "", "日付", "", "2026-11-15", ""],
-      ["鈴", "1", "", "ちえこ", "", "たくみ", "たくみ"],
+      ["鈴", "1", "", "ちえこ", "ちえこ", "たくみ", "たくみ"],
     ];
     const analyzed = analyzeSheet(withEvents, 2026);
     if ("error" in analyzed) throw new Error(analyzed.error);
@@ -534,5 +534,58 @@ describe("現在の保管者が不明な行(小道具担当の決まりで登録
     const [fukukoi] = findEventGroups(layout, "2026-11-15");
     const result = buildHandoverSync(layout, fukukoi, resolve, db);
     expect(result.errors).toEqual([]);
+  });
+});
+
+describe("当日の持ち帰りは、お祭りの列に名前がある小道具だけ", () => {
+  // 新提灯 桃① のように、お祭りの列が空欄でリレー列にだけ名前があるのは、
+  // 案件などに関係する別のリレー(お祭り当日の受け渡しではない)
+  const sheet: string[][] = [
+    ["", "", "お祭り・イベント", "2025年からの保管者", "ふくこい", "リレー", "現在の保管者"],
+    ["", "", "日付", "", "2026-11-15", ""],
+    ["新\n提\n灯", "桃①", "", "ちえこ", "", "ふみか", "ふみか"],
+    ["", "緑①", "", "ちえこ", "たくみ", "ふみか", "ふみか"],
+    ["", "青①", "", "ちえこ", "", "", "ちえこ"],
+  ];
+
+  it("お祭りの列が空欄の行は、リレー列に名前があっても受け渡しを作らない", () => {
+    const analyzed = analyzeSheet(sheet, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    const [fukukoi] = findEventGroups(analyzed.layout, "2026-11-15");
+    const plans = planHandovers(analyzed.layout, fukukoi);
+    expect(plans.map((p) => [p.item.identifier, p.receivers, p.givers])).toEqual([
+      ["緑①", ["ふみか"], ["たくみ"]],
+    ]);
+  });
+
+  it("前に作った予定があれば、スプレッドシートの予定から外れたものとして取り消す", () => {
+    const analyzed = analyzeSheet(sheet, 2026);
+    if ("error" in analyzed) throw new Error(analyzed.error);
+    const [fukukoi] = findEventGroups(analyzed.layout, "2026-11-15");
+    const resolve = createResolver({
+      aliases: [],
+      roster: [
+        { serial: "200", nickname: "ちえこ" },
+        { serial: "300", nickname: "ふみか" },
+        { serial: "400", nickname: "たくみ" },
+      ],
+      serials: new Set(["200", "300", "400"]),
+    });
+    const db: DbSnapshot = {
+      items: [
+        { id: "i1", category: "新提灯", identifier: "桃①", condition: "normal", holders: ["200"], isArchived: false },
+        { id: "i2", category: "新提灯", identifier: "緑①", condition: "normal", holders: ["200"], isArchived: false },
+      ],
+      transfers: [
+        { id: "t1", itemId: "i1", status: "pending", sheetDate: "2026-11-15", receivers: ["300"] },
+      ],
+      names: new Map([["200", "ちえこ"], ["300", "ふみか"], ["400", "たくみ"]]),
+    };
+    const result = buildHandoverSync(analyzed.layout, fukukoi, resolve, db);
+    expect(result.errors).toEqual([]);
+    expect(result.changes).toEqual([
+      "新提灯 緑①: たくみ → ふみか",
+      "取り消し: 新提灯 桃①（スプレッドシートの予定から外れたため）",
+    ]);
   });
 });
