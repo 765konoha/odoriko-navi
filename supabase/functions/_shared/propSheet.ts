@@ -227,6 +227,8 @@ export interface SheetLayout {
   timelineStart: number;
   timelineEnd: number;
   statusCol: number | null;
+  /** 「現在の保管者」の列(シートの数式で今の保管者を出している)。無いシートもある */
+  currentHolderCol: number | null;
   /** 見出しの行(0 始まり) */
   headerRow: number;
 }
@@ -309,9 +311,23 @@ export function analyzeSheet(
       timelineStart: TIMELINE_START,
       timelineEnd,
       statusCol,
+      currentHolderCol: holderCol,
       headerRow,
     },
   };
+}
+
+/**
+ * 「現在の保管者」が不明(空欄・#N/A・「不明」)な行か。
+ * 小道具担当の決まりで、不明なものはアプリに登録しない(番号の重なりや名前のエラーにも数えない)。
+ * 「現在の保管者」の列が無いシートでは判断しない。
+ */
+export function holderUnknown(layout: SheetLayout, item: SheetItem): boolean {
+  if (layout.currentHolderCol == null) return false;
+  const text = (item.cells[layout.currentHolderCol] ?? "").trim();
+  if (/^(不明|[?？]+)$/.test(text)) return true;
+  const parsed = parseNames(text, "holder");
+  return !parsed.skip && parsed.names.length === 0;
 }
 
 /** 小道具を同じものとして扱うためのキー */
@@ -669,10 +685,15 @@ export function buildHolderSync(
   const nameErrors = new NameErrors();
   const payload: HolderPayloadItem[] = [];
   const requestItems: RequestItem[] = [];
-  const duplicates = duplicateItemErrors(layout.items);
+  // 保管者が不明な行は、最初から無いものとして扱う
+  const known = layout.items.filter((i) => !holderUnknown(layout, i));
+  const unknownRows = new Set(
+    layout.items.filter((i) => holderUnknown(layout, i)).map((i) => i.row),
+  );
+  const duplicates = duplicateItemErrors(known);
   report.errors.push(...duplicates);
   const duplicateKeys = new Set(
-    layout.items
+    known
       .map((i) => itemKey(i.category, i.identifier))
       .filter((k, idx, all) => all.indexOf(k) !== idx),
   );
@@ -680,6 +701,7 @@ export function buildHolderSync(
 
   for (const plan of planHolders(layout, baseCol)) {
     const { item, parsed } = plan;
+    if (unknownRows.has(item.row)) continue;
     const key = itemKey(item.category, item.identifier);
     if (duplicateKeys.has(key)) continue;
     if (item.category === "") {
@@ -801,6 +823,8 @@ export function buildHandoverSync(
       continue;
     }
     if (!existing) {
+      // 保管者が不明でアプリに登録していないものは、受け渡しも作らない
+      if (holderUnknown(layout, item)) continue;
       report.errors.push(
         `${itemLabel(item)}はアプリに登録されていません。先に「① 持ち主・状態を反映」をしてください。`,
       );
