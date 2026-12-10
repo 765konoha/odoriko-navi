@@ -5,7 +5,7 @@ import {
 } from "../data/mock/participants";
 import type { ParticipantMasterEntry } from "../types/domain";
 import { normalizeSerial } from "./serial";
-import { updateParticipant } from "./adminApi";
+import { createParticipant, updateParticipant } from "./adminApi";
 
 // 踊り子マスタ(participants)の管理(要ログイン)。
 // シリアルの変更・統合・削除は付け替える表が多いので、まとめて1回で行う RPC を使う
@@ -194,4 +194,65 @@ export async function updateRegistrations(
   for (const r of changed) {
     await updateParticipant(r.id, r.name, r.nickname);
   }
+}
+
+export interface NewParticipantInput {
+  serial: string;
+  /** 名簿にも載せる祭り。null ならマスタだけ(名前は付かない) */
+  festival: { id: string; name: string } | null;
+  name: string;
+  nickname: string;
+  /** 名簿に載せるときの役職。null なら踊り子一般 */
+  roleId: string | null;
+}
+
+/**
+ * マスタに無い人を1人追加する。祭りを選んだら、その祭りの名簿にも載せる
+ * (名前・ニックネームは名簿が持つため)。
+ * 既にあるシリアルは追加しない(同じ人なら「編集」、名簿は祭りの「参加者」で)。
+ */
+export async function addParticipant(input: NewParticipantInput): Promise<string> {
+  const serial = normalizeSerial(input.serial);
+  if (serial === "") throw new Error("シリアルを入力してください。");
+  if (!supabase) {
+    if (mockMaster().some((r) => r.serial === serial)) {
+      throw new Error(`シリアル「${serial}」は既にあります。`);
+    }
+    mockRows = [
+      ...mockMaster(),
+      {
+        serial,
+        name: input.festival ? input.name : null,
+        nickname: input.festival ? input.nickname : null,
+        festivalNames: input.festival ? [input.festival.name] : [],
+        attendanceCount: 0,
+        propCount: 0,
+        transferCount: 0,
+        pushCount: 0,
+        lastSeenAt: null,
+      },
+    ];
+    return serial;
+  }
+
+  // 一覧を開いた後に誰かが足していないか、追加の直前にも確かめる
+  const { data: existing, error: findError } = await client()
+    .from("participants")
+    .select("serial")
+    .eq("serial", serial)
+    .maybeSingle();
+  if (findError) throw findError;
+  if (existing) throw new Error(`シリアル「${serial}」は既にあります。`);
+
+  if (input.festival) {
+    await createParticipant(
+      input.festival.id,
+      { serial, name: input.name, nickname: input.nickname },
+      input.roleId ? [input.roleId] : [],
+    );
+  } else {
+    const { error } = await client().from("participants").insert({ serial });
+    if (error) throw error;
+  }
+  return serial;
 }
