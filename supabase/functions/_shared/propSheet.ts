@@ -419,6 +419,8 @@ export function findEventGroups(layout: SheetLayout, date: string): EventGroup[]
 
 /**
  * お祭り当日の持ち帰り。
+ * - お祭りの列に名前がある(その日に使った)小道具だけ。空欄なら作らない
+ *   (リレー列にだけ名前があるのは、案件などに関係する別のリレー)
  * - すぐ右のリレー列(帰りがあれば帰り)に名前があればその人が持ち帰る
  * - 空欄ならお祭りの列の人(使った人)が持ち帰る
  * - 渡す人は、使った人のうち持ち帰らない人。いなければ行きの列の人
@@ -433,6 +435,9 @@ export function planHandovers(layout: SheetLayout, group: EventGroup): HandoverP
   const plans: HandoverPlan[] = [];
   for (const item of layout.items) {
     const users = parseNames(item.cells[group.col] ?? "", "users").names;
+    // お祭りの列が空欄なら、この日のお祭りでは使っていない。リレー列に名前があっても
+    // 案件などに関係する別のリレーなので、受け渡しは作らない(小道具担当の決まり)
+    if (users.length === 0) continue;
     const takeHome =
       takeHomeCol == null
         ? { names: [] as string[] }
@@ -442,7 +447,6 @@ export function planHandovers(layout: SheetLayout, group: EventGroup): HandoverP
       continue;
     }
     const receivers = takeHome.names.length > 0 ? takeHome.names : users;
-    if (receivers.length === 0) continue;
 
     const receiverKeys = new Set(receivers.map(normalizeName));
     const notReceiving = (names: string[]) =>
