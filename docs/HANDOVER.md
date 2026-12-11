@@ -62,6 +62,7 @@ Google・スプレッドシート・GitHub は 765konoha)、
 | #70 | 「状態」列が空欄なら、持ち主の欄の「故障」(「なつこ※故障」「なつこ（故障）」など)を故障として読む | Edge Function(2026-12-11b) |
 | #71 | 踊り子マスタに、名前対応表での名前(「スプシでの名前」)を出す | 0033 |
 | #72 | Apps Script のメニュー名を操作欄の見出しにそろえる(「① 今の持ち主・状態を確認・申請」など) | Apps Script |
+| #73 | スプシの「状態」の選択肢を 正常・故障中・使用停止 の3つにする(アプリ側は6種類のまま) | Edge Function(2026-12-11c) |
 
 それぞれの理由・確認したことは各 PR の説明にある。
 
@@ -69,7 +70,7 @@ Google・スプレッドシート・GitHub は 765konoha)、
 
 - **アプリ**: #71 まで main に入っている(GitHub Pages に公開済み)。
 - **Supabase の migration**: 0032 まで適用済み。**0033 は担当者が流す**(下の「残っている作業」)。
-- **Edge Function `props-sheet-sync`**: 2026-12-11b(#70)をデプロイする(下の「残っている作業」)。
+- **Edge Function `props-sheet-sync`**: 2026-12-11c(#73)をデプロイする(下の「残っている作業」)。
   版はレスポンスの `version` に出る。
 - **小道具のデータ**: 2026-12-10 に、アプリに入っていた小道具の情報を一度すべて消し
   ([tools/sql/props_reset.sql](../tools/sql/props_reset.sql))、スプレッドシートから申請・承認し直した。
@@ -77,7 +78,7 @@ Google・スプレッドシート・GitHub は 765konoha)、
   練習用シートの仕組みを入れた。中身(小道具・お祭りの列・備考)は本番のまま。
   - 「2026」シートの最上段3行が操作欄(①今の持ち主・状態/②お祭り当日の持ち帰り/結果)。たためる。
     レイアウトは [PROPS_SHEET_SYNC.md](PROPS_SHEET_SYNC.md) の「操作欄」の表。見出しまでの8行を固定
-  - CD列「状態」(選択式・色分け)。「名前対応表」「使い方」シートあり
+  - CD列「状態」(選択式: 正常・故障中・使用停止。故障中=赤、使用停止=灰)。「名前対応表」「使い方」シートあり
   - **Apps Script はまだ貼っていない**(下の「残っている作業」)
 - **練習用のスプレッドシート**: 本番に切り替えたら消す。消す前に、本番で初期設定を済ませる
   (合言葉は練習用の Apps Script →「プロジェクトの設定」→ スクリプト プロパティ `SYNC_TOKEN` で見られる。
@@ -87,7 +88,7 @@ Google・スプレッドシート・GitHub は 765konoha)、
 
 - [ ] **SQL**: `supabase/migrations/0033_participant_sheet_names.sql` を SQL Editor で流す
 - [ ] **Edge Function**: `npm run build:function` で作った `dist/functions/props-sheet-sync.ts` を
-  `props-sheet-sync` に貼ってデプロイ(Verify JWT はオフのまま。版 2026-12-11b)
+  `props-sheet-sync` に貼ってデプロイ(Verify JWT はオフのまま。版 2026-12-11c)
 - [ ] **Apps Script(本番のスプレッドシート)**: 拡張機能 → Apps Script に
   `tools/apps-script/odoriko-navi-props.gs` を貼る(`ENDPOINT`・`PUBLISHABLE_KEY` は練習用と同じ値)→
   開き直して 765konoha で「踊り子ナビ →（管理者用）初期設定」(合言葉は今の値を入れる。

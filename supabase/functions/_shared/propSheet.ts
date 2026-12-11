@@ -114,8 +114,11 @@ export type PropConditionValue =
   | "repairing"
   | "retired";
 
+// スプレッドシートの選択肢は 正常・故障中・使用停止 の3つ。
+// 以前の選択肢(破損・故障・紛失・修理中)で書かれたものも読めるよう残している
 const CONDITION_BY_LABEL: Record<string, PropConditionValue> = {
   正常: "normal",
+  故障中: "broken",
   破損: "damaged",
   故障: "broken",
   紛失: "lost",
@@ -628,7 +631,7 @@ const NAME_HINT =
 const CONDITION_LABEL: Record<string, string> = {
   normal: "正常",
   damaged: "破損",
-  broken: "故障",
+  broken: "故障中",
   lost: "紛失",
   repairing: "修理中",
   retired: "使用停止",
@@ -763,7 +766,7 @@ export function buildHolderSync(
     // 状態
     if (plan.condition === null) {
       report.errors.push(
-        `${itemLabel(item)}の状態「${plan.conditionText}」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。`,
+        `${itemLabel(item)}の状態「${plan.conditionText}」が読み取れません。正常・故障中・使用停止のどれかにしてください。`,
       );
     } else if (plan.condition !== undefined) {
       const hasInfo = plan.conditionText !== "";
