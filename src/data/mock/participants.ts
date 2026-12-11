@@ -88,6 +88,8 @@ export function mockParticipantMaster(): ParticipantMasterEntry[] {
   // マスターにだけあるシリアル("406" "s1321" は mockRepository と同じ)
   for (const serial of ["406", "s1321"]) bySerial.set(serial, blankEntry(serial));
   bySerial.set("K-10", { ...blankEntry("K-10"), attendanceCount: 2, pushCount: 1 });
+  // 小道具スプレッドシートの名前対応表での名前の例
+  bySerial.get("406")!.sheetNames = ["よーすけ"];
   return [...bySerial.values()];
 }
 
@@ -97,6 +99,7 @@ function blankEntry(serial: string): ParticipantMasterEntry {
     name: null,
     nickname: null,
     festivalNames: [],
+    sheetNames: [],
     attendanceCount: 0,
     propCount: 0,
     transferCount: 0,
