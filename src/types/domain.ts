@@ -37,6 +37,8 @@ export interface ParticipantMasterEntry {
   nickname: string | null;
   /** 名簿に載っている祭り */
   festivalNames: string[];
+  /** 小道具スプレッドシートの名前対応表での名前(申請の承認で入る) */
+  sheetNames: string[];
   attendanceCount: number;
   /** 持っている(一緒に持っている)小道具の数 */
   propCount: number;

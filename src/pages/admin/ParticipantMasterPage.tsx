@@ -613,7 +613,7 @@ export default function ParticipantMasterPage() {
       if (filter === "similar" && !similar.has(e.serial)) return false;
       if (filter === "unlisted" && e.festivalNames.length > 0) return false;
       if (!q) return true;
-      return [e.serial, e.name ?? "", e.nickname ?? ""].some((s) =>
+      return [e.serial, e.name ?? "", e.nickname ?? "", ...e.sheetNames].some((s) =>
         s.toLowerCase().includes(q),
       );
     });
@@ -746,6 +746,11 @@ export default function ParticipantMasterPage() {
                   </span>
                 )}
               </p>
+              {e.sheetNames.length > 0 && (
+                <p className="text-xs text-slate-500">
+                  スプシでの名前: {e.sheetNames.join("・")}
+                </p>
+              )}
               <p className="text-xs text-slate-500">{usageText(e)}</p>
               {like.length > 0 && (
                 <p className="mt-1 text-xs font-bold text-amber-700">

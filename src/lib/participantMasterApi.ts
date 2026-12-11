@@ -43,15 +43,34 @@ function mockMaster(): ParticipantMasterEntry[] {
   return mockRows;
 }
 
+/**
+ * シリアルごとの、小道具スプレッドシートの名前対応表での名前(0033)。
+ * まだ 0033 を流していない DB でも一覧は出せるよう、読めなければ空にする。
+ */
+async function listSheetNames(): Promise<Map<string, string[]>> {
+  const { data, error } = await client().rpc("admin_participant_sheet_names");
+  if (error) return new Map();
+  return new Map(
+    ((data ?? []) as { serial: string; names: string[] | null }[]).map((r) => [
+      r.serial,
+      r.names ?? [],
+    ]),
+  );
+}
+
 export async function listParticipantMaster(): Promise<ParticipantMasterEntry[]> {
   if (!supabase) return mockMaster().map((r) => ({ ...r }));
-  const { data, error } = await client().rpc("admin_participant_master");
+  const [{ data, error }, sheetNames] = await Promise.all([
+    client().rpc("admin_participant_master"),
+    listSheetNames(),
+  ]);
   if (error) throw error;
   return ((data ?? []) as MasterRow[]).map((r) => ({
     serial: r.serial,
     name: r.name,
     nickname: r.nickname,
     festivalNames: r.festival_names ?? [],
+    sheetNames: sheetNames.get(r.serial) ?? [],
     attendanceCount: r.attendance_count,
     propCount: r.prop_count,
     transferCount: r.transfer_count,
@@ -227,6 +246,7 @@ export async function addParticipant(input: NewParticipantInput): Promise<string
         name: input.festival ? input.name : input.masterNickname?.trim() || null,
         nickname: input.festival ? input.nickname : input.masterNickname?.trim() || null,
         festivalNames: input.festival ? [input.festival.name] : [],
+        sheetNames: [],
         attendanceCount: 0,
         propCount: 0,
         transferCount: 0,
