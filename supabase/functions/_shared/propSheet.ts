@@ -131,13 +131,11 @@ export function parseCondition(cell: string): PropConditionValue | null {
 }
 
 /**
- * 持ち主の欄の注記から読む状態。「なつこ※故障」のように「※」の後ろがちょうど「故障」のときだけ故障。
- * (「※故障（処分）」などほかの書き方は読まない。状態列に書いてあればそちらが優先)
+ * 持ち主の欄から読む状態。「なつこ※故障」「なつこ（故障）」のように「故障」の文字があれば故障。
+ * (状態列に書いてあればそちらが優先)
  */
 export function noteCondition(cell: string): PropConditionValue | null {
-  const note = (cell ?? "").match(/※([^\n]*)/);
-  if (!note) return null;
-  return note[1].replace(/[\s　]+/g, "") === "故障" ? "broken" : null;
+  return (cell ?? "").includes("故障") ? "broken" : null;
 }
 
 // ---------- 日付 ----------
@@ -401,11 +399,11 @@ export function planHolders(layout: SheetLayout, baseCol: number): HolderPlan[] 
       plan.conditionText = text;
       plan.condition = parseCondition(text);
     }
-    // 状態列が空欄(または無い)なら、持ち主の欄の「※故障」を状態として読む
+    // 状態列が空欄(または無い)なら、持ち主の欄の「故障」を状態として読む
     if (!plan.conditionText && sourceCol != null) {
       const fromNote = noteCondition(item.cells[sourceCol]);
       if (fromNote) {
-        plan.conditionText = "※故障";
+        plan.conditionText = "故障";
         plan.condition = fromNote;
       }
     }

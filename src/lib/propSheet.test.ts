@@ -220,13 +220,13 @@ describe("planHolders", () => {
     expect(plans[6].condition).toBeNull();
   });
 
-  it("状態列が空欄なら、読んだセルの「※故障」を故障として読む", () => {
+  it("状態列が空欄なら、読んだセルの「故障」を故障として読む", () => {
     const base = planHolders(layoutOf(), columnIndex("F"));
     const target = base[0]; // 状態列が空欄の行
     expect(target.conditionText).toBe("");
     const col = target.sourceCol!;
     const edited = grid.map((r) => [...r]);
-    edited[target.item.row - 1][col] = "ちえこ※故障";
+    edited[target.item.row - 1][col] = "ちえこ（故障）";
     const result = analyzeSheet(edited, 2026);
     if ("error" in result) throw new Error(result.error);
     const plan = planHolders(result.layout, columnIndex("F"))[0];
@@ -243,10 +243,11 @@ describe("planHolders", () => {
 });
 
 describe("noteCondition", () => {
-  it("※の後ろがちょうど「故障」のときだけ", () => {
+  it("「故障」の文字があれば故障", () => {
     expect(noteCondition("なつこ※故障")).toBe("broken");
-    expect(noteCondition("なつこ ※ 故障")).toBe("broken");
-    expect(noteCondition("なつこ※故障（処分）")).toBeNull();
+    expect(noteCondition("なつこ（故障）")).toBe("broken");
+    expect(noteCondition("なつこ(故障)")).toBe("broken");
+    expect(noteCondition("※故障（処分）")).toBe("broken");
     expect(noteCondition("なつこ※破損")).toBeNull();
     expect(noteCondition("なつこ")).toBeNull();
     expect(noteCondition("")).toBeNull();
