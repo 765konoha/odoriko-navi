@@ -10,6 +10,7 @@ import {
   duplicateItemErrors,
   findEventGroups,
   normalizeName,
+  noteCondition,
   parseCondition,
   parseEventDates,
   parseNames,
@@ -217,6 +218,38 @@ describe("planHolders", () => {
     expect(plans[1].condition).toBe("broken");
     expect(plans[0].condition).toBe("normal");
     expect(plans[6].condition).toBeNull();
+  });
+
+  it("状態列が空欄なら、読んだセルの「※故障」を故障として読む", () => {
+    const base = planHolders(layoutOf(), columnIndex("F"));
+    const target = base[0]; // 状態列が空欄の行
+    expect(target.conditionText).toBe("");
+    const col = target.sourceCol!;
+    const edited = grid.map((r) => [...r]);
+    edited[target.item.row - 1][col] = "ちえこ※故障";
+    const result = analyzeSheet(edited, 2026);
+    if ("error" in result) throw new Error(result.error);
+    const plan = planHolders(result.layout, columnIndex("F"))[0];
+    expect(plan.parsed.names).toEqual(["ちえこ"]);
+    expect(plan.condition).toBe("broken");
+
+    // 状態列に書いてあればそちらが優先
+    const withStatus = edited.map((r) => [...r]);
+    withStatus[target.item.row - 1][result.layout.statusCol!] = "修理中";
+    const result2 = analyzeSheet(withStatus, 2026);
+    if ("error" in result2) throw new Error(result2.error);
+    expect(planHolders(result2.layout, columnIndex("F"))[0].condition).toBe("repairing");
+  });
+});
+
+describe("noteCondition", () => {
+  it("※の後ろがちょうど「故障」のときだけ", () => {
+    expect(noteCondition("なつこ※故障")).toBe("broken");
+    expect(noteCondition("なつこ ※ 故障")).toBe("broken");
+    expect(noteCondition("なつこ※故障（処分）")).toBeNull();
+    expect(noteCondition("なつこ※破損")).toBeNull();
+    expect(noteCondition("なつこ")).toBeNull();
+    expect(noteCondition("")).toBeNull();
   });
 });
 
