@@ -91,6 +91,9 @@ describe("parseNames", () => {
 describe("parseCondition", () => {
   it("空欄は正常、読めないものは null", () => {
     expect(parseCondition("")).toBe("normal");
+    expect(parseCondition("故障中")).toBe("broken");
+    expect(parseCondition("使用停止")).toBe("retired");
+    // 以前の選択肢も読める
     expect(parseCondition("故障")).toBe("broken");
     expect(parseCondition("修理中")).toBe("repairing");
     expect(parseCondition("こわれた")).toBeNull();
@@ -370,10 +373,10 @@ describe("buildHolderSync / buildHandoverSync", () => {
     ]);
     // 予備の片方は現在の保管者が #N/A なので、重複にも数えない。太鼓1 は状態が読めない
     expect(result.errors).toEqual([
-      "太鼓 1（15行目）の状態「こわれた」が読み取れません。正常・破損・故障・紛失・修理中・使用停止のどれかにしてください。",
+      "太鼓 1（15行目）の状態「こわれた」が読み取れません。正常・故障中・使用停止のどれかにしてください。",
     ]);
     // 1点につき1行にまとめる
-    expect(result.changes).toContain("提灯 白②: ちえこ → たくみ、状態を「故障」に");
+    expect(result.changes).toContain("提灯 白②: ちえこ → たくみ、状態を「故障中」に");
     expect(formatReport("【確認】", result)).toContain("エラー 1 件");
   });
 

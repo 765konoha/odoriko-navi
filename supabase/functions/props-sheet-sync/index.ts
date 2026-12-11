@@ -28,7 +28,7 @@ import {
 } from "../_shared/propSheet.ts";
 
 // 差し替えたことを確かめられるよう、結果に出す
-const FUNCTION_VERSION = "2026-12-11b";
+const FUNCTION_VERSION = "2026-12-11c";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
