@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 
 export interface AdminTab {
   to: string;
@@ -10,6 +10,7 @@ export interface AdminTab {
 /**
  * 管理画面の共通の枠。
  * タブは数が増えても崩れないよう横スクロールにする。
+ * ふだんはスマホの幅。荷物グループ(ドラッグ&ドロップで配属する)だけは、PC では横に広げる。
  */
 export default function AdminShellFrame({
   header,
@@ -20,8 +21,14 @@ export default function AdminShellFrame({
   tabs: AdminTab[];
   children: ReactNode;
 }) {
+  const { pathname } = useLocation();
+  const wide = pathname.endsWith("/baggage");
   return (
-    <div className="mx-auto flex min-h-dvh max-w-md flex-col bg-slate-100">
+    <div
+      className={`mx-auto flex min-h-dvh max-w-md flex-col bg-slate-100 ${
+        wide ? "lg:max-w-6xl" : ""
+      }`}
+    >
       <header className="sticky top-0 z-40 bg-slate-800 text-white">
         <div className="flex items-center gap-2 px-4 py-3">{header}</div>
         <nav className="flex overflow-x-auto border-t border-slate-700">
